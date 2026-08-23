@@ -1,0 +1,74 @@
+[
+  {
+    "id": 1,
+    "title": "Reading the warming stripes",
+    "summary": "Students turn a table of decadal temperature anomalies into a colour band, then argue about what the colours do and do not show.",
+    "topic": "Climate science",
+    "level": 8,
+    "minutes": 60,
+    "contributor": "Curriculum team"
+  },
+  {
+    "id": 2,
+    "title": "Where does our water come from?",
+    "summary": "A mapping activity that traces the local supply catchment from rainfall to tap using the council's own water reports.",
+    "topic": "Water",
+    "level": 6,
+    "minutes": 90,
+    "contributor": "Volunteer network"
+  },
+  {
+    "id": 3,
+    "title": "The household energy audit",
+    "summary": "A two week take home task where learners log appliance use, convert it to kilowatt hours and rank the results by cost.",
+    "topic": "Energy",
+    "level": 10,
+    "minutes": 45,
+    "contributor": "Curriculum team"
+  },
+  {
+    "id": 4,
+    "title": "Seed to shade: a schoolyard planting plan",
+    "summary": "Learners survey shade coverage across the yard, then cost and pitch a planting plan to the people who can approve it.",
+    "topic": "Biodiversity",
+    "level": 7,
+    "minutes": 180,
+    "contributor": "Volunteer network"
+  },
+  {
+    "id": 5,
+    "title": "Counting what we throw away",
+    "summary": "A one week waste audit for a single classroom, ending in a sorted mass breakdown and one change the class commits to.",
+    "topic": "Waste",
+    "level": 5,
+    "minutes": 120,
+    "contributor": "Volunteer network"
+  },
+  {
+    "id": 6,
+    "title": "Build a working rain gauge",
+    "summary": "A construction task using a cut bottle and a printed scale, followed by four weeks of daily readings against the bureau's figures.",
+    "topic": "Water",
+    "level": 4,
+    "minutes": 40,
+    "contributor": "Curriculum team"
+  },
+  {
+    "id": 7,
+    "title": "Reading a climate news story",
+    "summary": "A source analysis routine: who is speaking, what is measured, what is projected and what is opinion.",
+    "topic": "Climate science",
+    "level": 11,
+    "minutes": 50,
+    "contributor": "Community group"
+  },
+  {
+    "id": 8,
+    "title": "Transport choices on one map",
+    "summary": "Learners plot their own journey to school, then model the emissions of three realistic alternatives.",
+    "topic": "Energy",
+    "level": 9,
+    "minutes": 70,
+    "contributor": "Curriculum team"
+  }
+]
