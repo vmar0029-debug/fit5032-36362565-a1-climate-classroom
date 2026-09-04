@@ -1,0 +1,15 @@
+[
+  { "id": "seed-1", "resourceId": "1", "userId": "seed", "userName": "Priya N.", "score": 5, "comment": "Ran this with year 8. The argument about where to put the midpoint was the best part of the lesson.", "createdAt": "2026-07-02T09:00:00.000Z" },
+  { "id": "seed-2", "resourceId": "1", "userId": "seed", "userName": "Tom H.", "score": 4, "comment": "Good, but budget more time than it says. Colouring takes longer than you expect.", "createdAt": "2026-07-14T09:00:00.000Z" },
+  { "id": "seed-3", "resourceId": "3", "userId": "seed", "userName": "Marcus L.", "score": 5, "comment": "Best homework task I have set all year. Parents commented on it.", "createdAt": "2026-06-21T09:00:00.000Z" },
+  { "id": "seed-4", "resourceId": "3", "userId": "seed", "userName": "Aisha K.", "score": 5, "comment": "The equity note matters. Use the shared dataset option.", "createdAt": "2026-08-01T09:00:00.000Z" },
+  { "id": "seed-5", "resourceId": "3", "userId": "seed", "userName": "Dan W.", "score": 4, "comment": "Solid. Needed to help with the kilowatt hour conversion more than I planned.", "createdAt": "2026-08-08T09:00:00.000Z" },
+  { "id": "seed-6", "resourceId": "6", "userId": "seed", "userName": "Ellie R.", "score": 5, "comment": "Year 4 loved building these. Comparing against the bureau readings made it real.", "createdAt": "2026-05-19T09:00:00.000Z" },
+  { "id": "seed-7", "resourceId": "6", "userId": "seed", "userName": "Sam O.", "score": 4, "comment": "Mount them away from buildings or your readings will be nonsense.", "createdAt": "2026-06-03T09:00:00.000Z" },
+  { "id": "seed-8", "resourceId": "2", "userId": "seed", "userName": "Nina B.", "score": 4, "comment": "Worked well. The council reports were harder to find than expected.", "createdAt": "2026-07-25T09:00:00.000Z" },
+  { "id": "seed-9", "resourceId": "5", "userId": "seed", "userName": "Joel M.", "score": 3, "comment": "Messy but memorable. Bring more gloves than you think you need.", "createdAt": "2026-04-11T09:00:00.000Z" },
+  { "id": "seed-10", "resourceId": "7", "userId": "seed", "userName": "Priya N.", "score": 5, "comment": "The three colour highlighting routine is genuinely clever. Adults engage with it too.", "createdAt": "2026-08-15T09:00:00.000Z" },
+  { "id": "seed-11", "resourceId": "7", "userId": "seed", "userName": "Ben C.", "score": 4, "comment": "Pick a recent article. Older ones let people argue about the outcome instead.", "createdAt": "2026-08-20T09:00:00.000Z" },
+  { "id": "seed-12", "resourceId": "8", "userId": "seed", "userName": "Marcus L.", "score": 4, "comment": "Good maths link. The constraint question at the end lifted the writing.", "createdAt": "2026-07-09T09:00:00.000Z" },
+  { "id": "seed-13", "resourceId": "4", "userId": "seed", "userName": "Aisha K.", "score": 5, "comment": "Pitching to the business manager changed how seriously the class took it.", "createdAt": "2026-06-30T09:00:00.000Z" }
+]
