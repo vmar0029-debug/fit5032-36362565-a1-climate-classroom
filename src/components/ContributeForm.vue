@@ -8,8 +8,7 @@ const form = reactive({
   summary: '',
   topic: '',
   level: '',
-  minutes: '',
-  email: ''
+  minutes: ''
 })
 
 const topics = ['Climate science', 'Water', 'Energy', 'Biodiversity', 'Waste']
@@ -17,8 +16,6 @@ const topics = ['Climate science', 'Water', 'Energy', 'Biodiversity', 'Waste']
 const touched = reactive({})
 const submitted = ref(false)
 const saved = ref('')
-
-const emailPattern = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i
 
 /**
  * All rules live in one computed object so the messages update as the person
@@ -46,11 +43,6 @@ const errors = computed(() => {
   if (form.minutes === '') found.minutes = 'Enter how long it takes.'
   else if (Number(form.minutes) < 5 || Number(form.minutes) > 240)
     found.minutes = 'Enter a duration between 5 and 240 minutes.'
-
-  // Email format
-  if (!form.email.trim()) found.email = 'We need a contact address.'
-  else if (!emailPattern.test(form.email.trim()))
-    found.email = 'Enter an address in the form name@example.com.'
 
   return found
 })
@@ -81,7 +73,7 @@ function submit() {
 }
 
 function reset() {
-  Object.assign(form, { title: '', summary: '', topic: '', level: '', minutes: '', email: '' })
+  Object.assign(form, { title: '', summary: '', topic: '', level: '', minutes: '' })
   for (const key of Object.keys(touched)) delete touched[key]
   submitted.value = false
 }
@@ -90,7 +82,6 @@ function reset() {
 <template>
   <section class="form-block">
     <h2>Share a resource</h2>
-
 
     <p v-if="saved" class="banner banner--ok" role="status">
       <strong>{{ saved }}</strong> was added to the library above.
@@ -173,19 +164,6 @@ function reset() {
           />
           <p v-if="errorFor('minutes')" class="error mono">{{ errorFor('minutes') }}</p>
         </div>
-      </div>
-
-      <div class="field">
-        <label for="f-email">Your email</label>
-        <input
-          id="f-email"
-          v-model="form.email"
-          type="email"
-          :aria-invalid="Boolean(errorFor('email'))"
-          :aria-describedby="errorFor('email') ? 'f-email-error' : undefined"
-          @blur="touched.email = true"
-        />
-        <p v-if="errorFor('email')" id="f-email-error" class="error mono">{{ errorFor('email') }}</p>
       </div>
 
       <div class="actions">
