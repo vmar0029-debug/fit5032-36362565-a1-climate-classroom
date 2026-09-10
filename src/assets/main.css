@@ -15,7 +15,21 @@
   --warn-bg: #fdf1ec;
   --gutter: 1.25rem;
   --shell: 1140px;
-  --radius: 3px;
+  --radius: 6px;
+  --radius-lg: 10px;
+
+  /* Depth. Kept shallow: this is a document, not a stack of floating panes. */
+  --shadow-sm: 0 1px 2px rgba(20, 35, 43, 0.05);
+  --shadow: 0 1px 2px rgba(20, 35, 43, 0.04), 0 6px 18px rgba(20, 35, 43, 0.06);
+  --shadow-lg: 0 2px 4px rgba(20, 35, 43, 0.05), 0 16px 40px rgba(20, 35, 43, 0.09);
+
+  /* Topic accents, so a subject is recognisable before the label is read. */
+  --topic-climate: #1f6f8b;
+  --topic-water: #2b7f9e;
+  --topic-energy: #b8792e;
+  --topic-biodiversity: #2e6b4e;
+  --topic-waste: #7a5aa8;
+  --topic-default: #6c8189;
 }
 
 *,
@@ -194,4 +208,167 @@ textarea:focus {
   * {
     transition-duration: 0.01ms !important;
   }
+}
+
+
+/* ============================================================ components == */
+
+.panel {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.panel--raised {
+  box-shadow: var(--shadow);
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.section-head h2 {
+  margin: 0;
+}
+
+.section-head__note {
+  font-size: 0.68rem;
+  color: var(--ink-faint);
+}
+
+/* Small status pills used for roles, topics and counts. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.64rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.22rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--ink-soft);
+  background: var(--paper);
+  white-space: nowrap;
+}
+
+.badge--accent {
+  border-color: color-mix(in srgb, var(--moss) 35%, transparent);
+  background: color-mix(in srgb, var(--moss) 9%, white);
+  color: var(--moss);
+}
+
+.badge--alert {
+  border-color: color-mix(in srgb, var(--ember) 35%, transparent);
+  background: color-mix(in srgb, var(--ember) 9%, white);
+  color: var(--ember);
+}
+
+.badge--info {
+  border-color: color-mix(in srgb, var(--sky) 35%, transparent);
+  background: color-mix(in srgb, var(--sky) 9%, white);
+  color: var(--sky);
+}
+
+.badge__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* Initials disc, used wherever a person is listed. */
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  font-weight: 700;
+  font-size: 0.8rem;
+  letter-spacing: -0.01em;
+  color: var(--card);
+  background: var(--ink);
+}
+
+.avatar--sky { background: var(--sky); }
+.avatar--moss { background: var(--moss); }
+.avatar--ember { background: var(--ember); }
+.avatar--small { width: 1.75rem; height: 1.75rem; font-size: 0.66rem; }
+
+/* Metric tiles. */
+.metrics {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.metric {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 1rem 1.1rem;
+  box-shadow: var(--shadow-sm);
+  position: relative;
+  overflow: hidden;
+}
+
+.metric::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--metric-accent, var(--line-strong));
+}
+
+.metric__value {
+  display: block;
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  font-weight: 700;
+  font-size: 1.75rem;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.metric__label {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  margin-top: 0.2rem;
+}
+
+@media (min-width: 768px) {
+  .metrics { grid-template-columns: repeat(4, 1fr); }
+  .metrics--three { grid-template-columns: repeat(3, 1fr); }
+  .metrics--two { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* Buttons gain a little depth now that surfaces have it. */
+.btn {
+  border-radius: var(--radius);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease,
+    box-shadow 0.15s ease;
+}
+
+.btn:hover { box-shadow: var(--shadow-sm); }
+.btn:active { transform: translateY(1px); }
+
+input,
+select,
+textarea {
+  border-radius: var(--radius);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
