@@ -37,10 +37,10 @@ const routes = [
     meta: { title: 'My dashboard', requiresAuth: true }
   },
   {
-    path: '/manage',
-    name: 'manage',
-    component: () => import('@/views/ManageView.vue'),
-    meta: { title: 'Manage', requiresAuth: true, requires: 'users.manage' }
+    path: '/admin',
+    name: 'admin',
+    component: () => import('@/views/AdminView.vue'),
+    meta: { title: 'Admin', requiresAuth: true, requires: 'admin.view' }
   },
   {
     path: '/login',

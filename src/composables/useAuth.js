@@ -1,17 +1,32 @@
 import { computed, reactive, readonly } from 'vue'
-import { load, remove, save } from '@/services/storage'
-import { createSalt, hashPassword, safeEqual, sanitiseText } from '@/services/security'
-
-const USERS_KEY = 'cc:users'
-const SESSION_KEY = 'cc:session'
+import {
+  GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile
+} from 'firebase/auth'
+import {
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc
+} from 'firebase/firestore'
+import { COLLECTIONS, auth, db } from '@/services/firebase'
+import { sanitiseText } from '@/services/security'
 
 /**
- * The two roles the application recognises (BR C.2).
+ * Roles and their permissions (BR C.2, carried into version 3).
  *
- * An educator uses the library and contributes to it. A coordinator also
- * manages the library and can see every account. Permissions are listed
- * against the role rather than checked ad hoc in components, so a page can ask
- * "can this user do X" instead of "is this user a coordinator".
+ * Permissions are listed against the role rather than checked ad hoc, so a
+ * page asks "can this user do X" instead of "is this user a coordinator".
+ * Adding a role is a change to this object, not a hunt through components.
  */
 export const ROLES = {
   educator: {
@@ -22,149 +37,235 @@ export const ROLES = {
   coordinator: {
     id: 'coordinator',
     label: 'Program coordinator',
-    can: ['library.view', 'resource.create', 'resource.rate', 'resource.manage', 'users.manage']
+    can: [
+      'library.view',
+      'resource.create',
+      'resource.rate',
+      'resource.manage',
+      'users.manage',
+      'email.send',
+      'admin.view'
+    ]
   }
 }
 
+export const DEFAULT_ROLE = 'educator'
+
 const state = reactive({
-  users: load(USERS_KEY, []),
-  currentUserId: load(SESSION_KEY, null),
-  ready: false
+  /** The Firebase Auth user, trimmed to what the app actually displays. */
+  account: null,
+  /** The matching Firestore profile document, which carries the role. */
+  profile: null,
+  users: [],
+  ready: false,
+  error: ''
 })
 
-/**
- * init() is called from two places: the router guard and App.vue's onMounted.
- * Because seeding is asynchronous, two concurrent calls could both get past a
- * simple boolean check and seed twice. Holding the promise makes the second
- * caller await the first instead of starting its own run.
- */
-let initPromise = null
+let readyPromise = null
+let unsubscribeUsers = null
 
-const currentUser = computed(
-  () => state.users.find((u) => u.id === state.currentUserId) || null
-)
+/**
+ * Resolves once Firebase has told us whether a session exists.
+ *
+ * This matters more than it looks. onAuthStateChanged fires asynchronously
+ * after page load, so without waiting the router guard would run while
+ * currentUser is still null and bounce a signed in user to the login page on
+ * every refresh. The guard awaits this before deciding anything.
+ */
+function init() {
+  if (readyPromise) return readyPromise
+
+  readyPromise = new Promise((resolve) => {
+    onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        state.account = {
+          id: user.uid,
+          email: user.email,
+          name: user.displayName || user.email.split('@')[0]
+        }
+        state.profile = await loadOrCreateProfile(user)
+        watchUsersIfPermitted()
+      } else {
+        state.account = null
+        state.profile = null
+        stopWatchingUsers()
+      }
+
+      state.ready = true
+      resolve()
+    })
+  })
+
+  return readyPromise
+}
+
+/**
+ * Auth holds the credentials; Firestore holds everything else about a person.
+ *
+ * A profile is created on first sight rather than only at registration, so an
+ * account made through Google (which never touches our registration form)
+ * still ends up with a role.
+ */
+async function loadOrCreateProfile(user) {
+  const ref = doc(db, COLLECTIONS.users, user.uid)
+  const snapshot = await getDoc(ref)
+
+  if (snapshot.exists()) return { id: snapshot.id, ...snapshot.data() }
+
+  const profile = {
+    name: sanitiseText(user.displayName || user.email.split('@')[0], 60),
+    email: user.email.toLowerCase(),
+    role: DEFAULT_ROLE,
+    createdAt: serverTimestamp()
+  }
+  await setDoc(ref, profile)
+  return { id: user.uid, ...profile }
+}
+
+const currentUser = computed(() => {
+  if (!state.account) return null
+  return {
+    id: state.account.id,
+    email: state.account.email,
+    name: state.profile?.name || state.account.name,
+    role: state.profile?.role || DEFAULT_ROLE
+  }
+})
 
 const isAuthenticated = computed(() => currentUser.value !== null)
 
 const role = computed(() => (currentUser.value ? ROLES[currentUser.value.role] : null))
 
-/** Permission check used by both the router guards and the templates. */
 function can(permission) {
   return Boolean(role.value?.can.includes(permission))
 }
 
-function persistUsers() {
-  save(USERS_KEY, state.users)
+/** The account list is only loaded for people allowed to see it. */
+function watchUsersIfPermitted() {
+  if (!can('users.manage') || unsubscribeUsers) return
+
+  unsubscribeUsers = onSnapshot(collection(db, COLLECTIONS.users), (snapshot) => {
+    state.users = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }))
+  })
 }
+
+function stopWatchingUsers() {
+  if (unsubscribeUsers) unsubscribeUsers()
+  unsubscribeUsers = null
+  state.users = []
+}
+
+const allUsers = computed(() => state.users)
 
 /**
- * Seeds one coordinator account the first time the app runs, so the role based
- * access control can be demonstrated without registering two accounts by hand.
- * The credentials are deliberately visible: this is demonstration data in a
- * client side app, not a secret, and treating it as one would be misleading.
+ * Firebase error codes are not written for people, so they are translated
+ * into something a user can act on, and mapped to the field at fault.
  */
-async function seedCoordinator() {
-  if (state.users.length > 0) return
-  const salt = createSalt()
-  state.users.push({
-    id: 'user-seed-coordinator',
-    name: 'Program coordinator',
-    email: 'coordinator@climateclassroom.org',
-    role: 'coordinator',
-    salt,
-    passwordHash: await hashPassword('Coordinator1', salt),
-    createdAt: new Date().toISOString()
-  })
-  persistUsers()
-}
-
-async function init() {
-  if (state.ready) return
-  if (!initPromise) {
-    initPromise = (async () => {
-      await seedCoordinator()
-      state.ready = true
-    })()
+function describe(error) {
+  const map = {
+    'auth/email-already-in-use': { field: 'email', message: 'An account already exists for that address.' },
+    'auth/invalid-email': { field: 'email', message: 'That is not a valid email address.' },
+    'auth/weak-password': { field: 'password', message: 'Firebase rejected that password as too weak.' },
+    'auth/invalid-credential': { field: 'password', message: 'Email or password is incorrect.' },
+    'auth/user-not-found': { field: 'password', message: 'Email or password is incorrect.' },
+    'auth/wrong-password': { field: 'password', message: 'Email or password is incorrect.' },
+    'auth/too-many-requests': { field: 'password', message: 'Too many attempts. Wait a moment and try again.' },
+    'auth/popup-closed-by-user': { field: 'form', message: 'The Google sign in window was closed.' },
+    'auth/cancelled-popup-request': { field: 'form', message: 'Another sign in window is already open.' },
+    'auth/popup-blocked': { field: 'form', message: 'Your browser blocked the sign in window. Allow pop ups for this site and try again.' },
+    'auth/operation-not-allowed': {
+      field: 'form',
+      message: 'That sign in method is not enabled for this project yet.'
+    },
+    'auth/unauthorized-domain': {
+      field: 'form',
+      message: 'This domain is not on the Firebase authorised domains list.'
+    },
+    'auth/account-exists-with-different-credential': {
+      field: 'email',
+      message: 'An account with that email already exists using a different sign in method.'
+    },
+    'auth/network-request-failed': { field: 'form', message: 'No connection. Check your network and try again.' }
   }
-  return initPromise
+
+  // Falling back to a generic message hides the cause, so the raw code is kept
+  // visible. It is not pretty, but an unmapped failure that says nothing is
+  // worse than one that says auth/operation-not-allowed.
+  return (
+    map[error.code] || {
+      field: 'form',
+      message: `Sign in failed (${error.code || 'unknown error'}).`
+    }
+  )
 }
 
-/** Registration (BR C.1). Returns { ok } or { ok: false, field, message }. */
+/** Registration (BR D.1). */
 async function register({ name, email, password, role: requestedRole }) {
-  const cleanName = sanitiseText(name, 60)
-  const cleanEmail = sanitiseText(email, 120).toLowerCase()
-
   if (!ROLES[requestedRole]) {
     return { ok: false, field: 'role', message: 'Choose one of the listed roles.' }
   }
 
-  if (state.users.some((u) => u.email === cleanEmail)) {
-    return { ok: false, field: 'email', message: 'An account already exists for that address.' }
-  }
+  try {
+    const credential = await createUserWithEmailAndPassword(auth, email.trim(), password)
+    const cleanName = sanitiseText(name, 60)
 
-  const salt = createSalt()
-  const user = {
-    id: `user-${crypto.randomUUID()}`,
-    name: cleanName,
-    email: cleanEmail,
-    role: requestedRole,
-    salt,
-    passwordHash: await hashPassword(password, salt),
-    createdAt: new Date().toISOString()
-  }
+    await updateProfile(credential.user, { displayName: cleanName })
+    await setDoc(doc(db, COLLECTIONS.users, credential.user.uid), {
+      name: cleanName,
+      email: credential.user.email.toLowerCase(),
+      role: requestedRole,
+      createdAt: serverTimestamp()
+    })
 
-  state.users.push(user)
-  persistUsers()
-  startSession(user.id)
-  return { ok: true, user }
+    state.profile = { id: credential.user.uid, name: cleanName, role: requestedRole }
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, ...describe(error) }
+  }
 }
 
-/** Login (BR C.1). */
+/** Email and password sign in (BR D.1). */
 async function login({ email, password }) {
-  const cleanEmail = sanitiseText(email, 120).toLowerCase()
-  const user = state.users.find((u) => u.email === cleanEmail)
-
-  // The same message either way, so the form cannot be used to discover which
-  // addresses have accounts.
-  const failure = { ok: false, field: 'password', message: 'Email or password is incorrect.' }
-  if (!user) return failure
-
-  const attempt = await hashPassword(password, user.salt)
-  if (!safeEqual(attempt, user.passwordHash)) return failure
-
-  startSession(user.id)
-  return { ok: true, user }
+  try {
+    await signInWithEmailAndPassword(auth, email.trim(), password)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, ...describe(error) }
+  }
 }
 
-function startSession(userId) {
-  state.currentUserId = userId
-  save(SESSION_KEY, userId)
+/** Google sign in, the second external provider (BR D.1). */
+async function loginWithGoogle() {
+  try {
+    await signInWithPopup(auth, new GoogleAuthProvider())
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, ...describe(error) }
+  }
 }
 
-function logout() {
-  state.currentUserId = null
-  remove(SESSION_KEY)
+async function resetPassword(email) {
+  try {
+    await sendPasswordResetEmail(auth, email.trim())
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, ...describe(error) }
+  }
 }
 
-/** Coordinator only: change another account's role. */
-function setRole(userId, nextRole) {
+async function logout() {
+  stopWatchingUsers()
+  await signOut(auth)
+}
+
+/** Coordinator only. Firestore rules enforce the same restriction server side. */
+async function setRole(userId, nextRole) {
   if (!can('users.manage') || !ROLES[nextRole]) return false
-  const user = state.users.find((u) => u.id === userId)
-  if (!user || user.id === state.currentUserId) return false
-  user.role = nextRole
-  persistUsers()
+  if (userId === currentUser.value?.id) return false
+
+  await updateDoc(doc(db, COLLECTIONS.users, userId), { role: nextRole })
   return true
 }
-
-const allUsers = computed(() =>
-  state.users.map(({ id, name, email, role: r, createdAt }) => ({
-    id,
-    name,
-    email,
-    role: r,
-    createdAt
-  }))
-)
 
 export function useAuth() {
   return {
@@ -177,6 +278,8 @@ export function useAuth() {
     init,
     register,
     login,
+    loginWithGoogle,
+    resetPassword,
     logout,
     setRole
   }
