@@ -16,7 +16,7 @@ const links = computed(() => {
   const list = [{ to: '/', label: 'Library' }]
   if (can('resource.create')) list.push({ to: '/contribute', label: 'Share a resource' })
   if (isAuthenticated.value) list.push({ to: '/dashboard', label: 'Dashboard' })
-  if (can('users.manage')) list.push({ to: '/manage', label: 'Manage' })
+  if (can('admin.view')) list.push({ to: '/admin', label: 'Admin' })
   return list
 })
 

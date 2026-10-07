@@ -10,8 +10,19 @@ const { currentUser } = useAuth()
 const router = useRouter()
 const added = ref(null)
 
-function handleAdd(record) {
-  added.value = addResource(record, currentUser.value)
+const saving = ref(false)
+const failed = ref('')
+
+async function handleAdd(record) {
+  saving.value = true
+  failed.value = ''
+  try {
+    added.value = await addResource(record, currentUser.value)
+  } catch (error) {
+    failed.value = error.message || 'The resource could not be saved.'
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 
@@ -24,7 +35,9 @@ function handleAdd(record) {
       <RouterLink class="btn" :to="`/resource/${added.id}`">Open it</RouterLink>
     </div>
 
-    <ContributeForm @add="handleAdd" />
+    <p v-if="failed" class="banner banner--error" role="alert">{{ failed }}</p>
+
+    <ContributeForm :saving="saving" @add="handleAdd" />
   </div>
 </template>
 
@@ -39,4 +52,8 @@ function handleAdd(record) {
   margin-top: 1.25rem;
 }
 .banner .btn { margin-top: 0.6rem; }
+.banner--error {
+  border-left-color: var(--ember);
+  background: var(--warn-bg);
+}
 </style>

@@ -28,9 +28,6 @@ onMounted(async () => {
     </RouterView>
   </main>
 
-  <footer class="foot">
-    <p class="shell mono">Climate Classroom &middot; Vue 3 &middot; FIT5032</p>
-  </footer>
 </template>
 
 <style scoped>
@@ -45,14 +42,6 @@ onMounted(async () => {
 
 .skip:focus {
   left: 0;
-}
-
-.foot {
-  border-top: 1px solid var(--line);
-  background: var(--card);
-  padding: 1.5rem 0;
-  color: var(--ink-faint);
-  margin-top: 3rem;
 }
 
 .fade-enter-active,

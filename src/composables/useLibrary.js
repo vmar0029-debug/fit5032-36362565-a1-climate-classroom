@@ -1,21 +1,33 @@
 import { computed, reactive, readonly } from 'vue'
-import { load, save } from '@/services/storage'
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  updateDoc
+} from 'firebase/firestore'
+import { COLLECTIONS, db } from '@/services/firebase'
 import { sanitiseText } from '@/services/security'
 
 /**
- * The library store, moved out of App.vue in version 2.
+ * The resource library, backed by Firestore.
  *
- * Because the state lives at module scope, every component that calls
- * useLibrary() reads the same reactive object, so the catalogue is fetched
- * once per visit no matter how many pages use it.
+ * State lives at module scope so every component that calls useLibrary() reads
+ * the same reactive object, and the collection is subscribed to once per visit
+ * rather than once per page.
+ *
+ * The subscription is a live listener, not a one off read: a resource added by
+ * another person appears without a refresh, which is what makes the shared
+ * library feel shared.
  */
-const CONTRIBUTIONS_KEY = 'cc:contributions'
-
 const state = reactive({
   status: 'idle', // idle | loading | ready | error
   error: '',
-  seed: [],
-  contributions: load(CONTRIBUTIONS_KEY, []),
+  items: [],
   filters: {
     query: '',
     topic: 'All topics',
@@ -23,39 +35,43 @@ const state = reactive({
   }
 })
 
-async function loadResources() {
-  if (state.status === 'loading' || state.status === 'ready') return
+let unsubscribe = null
+
+function subscribe() {
+  if (unsubscribe) return
   state.status = 'loading'
   state.error = ''
-  try {
-    const response = await fetch(`${import.meta.env.BASE_URL}data/resources.json`)
-    if (!response.ok) {
-      throw new Error(`The library did not respond (status ${response.status}).`)
+
+  const q = query(collection(db, COLLECTIONS.resources), orderBy('createdAt', 'desc'))
+
+  unsubscribe = onSnapshot(
+    q,
+    (snapshot) => {
+      state.items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }))
+      state.status = 'ready'
+    },
+    (error) => {
+      state.error = error.message
+      state.status = 'error'
     }
-    state.seed = await response.json()
-    state.status = 'ready'
-  } catch (err) {
-    state.error = err.message
-    state.status = 'error'
-  }
+  )
 }
 
 function retry() {
+  if (unsubscribe) unsubscribe()
+  unsubscribe = null
   state.status = 'idle'
-  return loadResources()
+  subscribe()
 }
 
-const resources = computed(() => [...state.contributions, ...state.seed])
+const resources = computed(() => state.items)
 
-const topics = computed(() => [
-  'All topics',
-  ...new Set(resources.value.map((r) => r.topic))
-])
+const topics = computed(() => ['All topics', ...new Set(state.items.map((r) => r.topic))])
 
 const visible = computed(() => {
   const needle = state.filters.query.trim().toLowerCase()
 
-  const matched = resources.value.filter((item) => {
+  const matched = state.items.filter((item) => {
     if (state.filters.topic !== 'All topics' && item.topic !== state.filters.topic) return false
     if (!needle) return true
     return `${item.title} ${item.summary} ${item.topic}`.toLowerCase().includes(needle)
@@ -67,7 +83,7 @@ const visible = computed(() => {
 })
 
 const stats = computed(() => {
-  const list = resources.value
+  const list = state.items
   if (list.length === 0) return { count: 0, topics: 0, minutes: 0 }
   return {
     count: list.length,
@@ -77,16 +93,16 @@ const stats = computed(() => {
 })
 
 function findById(id) {
-  return resources.value.find((item) => String(item.id) === String(id)) || null
+  return state.items.find((item) => String(item.id) === String(id)) || null
 }
 
 /**
- * Every string is sanitised on the way in rather than on the way out, so a
- * script tag never reaches storage in the first place (BR C.4).
+ * Strings are cleaned before they are written, not when they are displayed, so
+ * a dangerous value never reaches the database (BR C.4). The Firestore rules
+ * repeat the length and range checks, because the client cannot be trusted.
  */
-function addResource(record, author) {
-  const clean = {
-    id: `res-${crypto.randomUUID()}`,
+async function addResource(record, author) {
+  const payload = {
     title: sanitiseText(record.title, 90),
     summary: sanitiseText(record.summary, 300),
     topic: sanitiseText(record.topic, 40),
@@ -94,21 +110,24 @@ function addResource(record, author) {
     minutes: Number(record.minutes),
     contributor: sanitiseText(author?.name || 'Anonymous', 60),
     contributorId: author?.id || null,
-    createdAt: new Date().toISOString()
+    createdAt: serverTimestamp()
   }
-  state.contributions = [clean, ...state.contributions]
-  save(CONTRIBUTIONS_KEY, state.contributions)
-  return clean
+
+  const written = await addDoc(collection(db, COLLECTIONS.resources), payload)
+  return { id: written.id, ...payload }
 }
 
-/** Coordinator only. The permission itself is checked by the caller. */
-function removeResource(id) {
-  state.contributions = state.contributions.filter((item) => item.id !== id)
-  save(CONTRIBUTIONS_KEY, state.contributions)
+async function updateResource(id, changes) {
+  await updateDoc(doc(db, COLLECTIONS.resources, id), changes)
+}
+
+/** Coordinator only. The Firestore rules enforce that server side. */
+async function removeResource(id) {
+  await deleteDoc(doc(db, COLLECTIONS.resources, id))
 }
 
 function contributionsBy(userId) {
-  return state.contributions.filter((item) => item.contributorId === userId)
+  return state.items.filter((item) => item.contributorId === userId)
 }
 
 function setFilter(key, value) {
@@ -129,10 +148,11 @@ export function useLibrary() {
     topics,
     visible,
     stats,
-    loadResources,
+    loadResources: subscribe,
     retry,
     findById,
     addResource,
+    updateResource,
     removeResource,
     contributionsBy,
     setFilter,

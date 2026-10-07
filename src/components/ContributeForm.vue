@@ -1,6 +1,10 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 
+const props = defineProps({
+  saving: { type: Boolean, default: false }
+})
+
 const emit = defineEmits(['add'])
 
 const form = reactive({
@@ -167,7 +171,9 @@ function reset() {
       </div>
 
       <div class="actions">
-        <button class="btn" type="submit">Add to the library</button>
+        <button class="btn" type="submit" :disabled="saving">
+          {{ saving ? 'Saving...' : 'Add to the library' }}
+        </button>
         <button class="btn btn--quiet" type="button" @click="reset">Start over</button>
       </div>
     </form>

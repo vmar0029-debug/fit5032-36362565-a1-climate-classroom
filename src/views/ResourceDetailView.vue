@@ -4,6 +4,7 @@ import StarRating from '@/components/StarRating.vue'
 import { useLibrary } from '@/composables/useLibrary'
 import { useRatings } from '@/composables/useRatings'
 import { useAuth } from '@/composables/useAuth'
+import { formatDate, toMillis } from '@/services/display'
 
 const props = defineProps({ id: { type: String, required: true } })
 
@@ -14,7 +15,7 @@ const { currentUser, isAuthenticated, can } = useAuth()
 const resource = computed(() => findById(props.id))
 const score = computed(() => aggregate(props.id))
 const reviews = computed(() =>
-  [...forResource(props.id)].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  [...forResource(props.id)].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
 )
 
 const myRating = computed(() =>
@@ -51,28 +52,25 @@ const commentError = computed(() => {
 
 const canSubmit = computed(() => !scoreError.value && !commentError.value)
 
-function submit() {
+const saving = ref(false)
+
+async function submit() {
   touched.value = true
   saved.value = false
   if (!canSubmit.value) return
 
-  rate({
+  saving.value = true
+  await rate({
     resourceId: props.id,
     userId: currentUser.value.id,
     userName: currentUser.value.name,
     score: draft.value.score,
     comment: draft.value.comment
   })
+  saving.value = false
   saved.value = true
 }
 
-function formatDate(value) {
-  return new Date(value).toLocaleDateString('en-AU', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric'
-  })
-}
 
 /** Width of each bar in the breakdown, relative to the most common score. */
 function barWidth(count) {
@@ -170,8 +168,8 @@ function barWidth(count) {
                   </p>
                 </div>
 
-                <button class="btn" type="submit">
-                  {{ myRating ? 'Update rating' : 'Post rating' }}
+                <button class="btn" type="submit" :disabled="saving">
+                  {{ saving ? 'Saving...' : myRating ? 'Update rating' : 'Post rating' }}
                 </button>
               </form>
             </template>

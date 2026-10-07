@@ -1,0 +1,839 @@
+<script setup>
+import { computed, ref } from 'vue'
+import DataTable from '@/components/DataTable.vue'
+import ExportButtons from '@/components/ExportButtons.vue'
+import BarChart from '@/components/BarChart.vue'
+import StarRating from '@/components/StarRating.vue'
+import { useLibrary } from '@/composables/useLibrary'
+import { useRatings } from '@/composables/useRatings'
+import { useAuth, ROLES } from '@/composables/useAuth'
+import { avatarTone, formatDate, initials, topicColour } from '@/services/display'
+
+const { resources, state: libraryState, removeResource } = useLibrary()
+const { all: ratings, aggregate, summary } = useRatings()
+const { currentUser, allUsers, can, setRole } = useAuth()
+
+const TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'resources', label: 'Resources' },
+  { id: 'ratings', label: 'Ratings' },
+  { id: 'accounts', label: 'Accounts' }
+]
+
+const tab = ref('overview')
+const notice = ref(null)
+const confirming = ref(null)
+const roles = Object.values(ROLES)
+
+// ---------------------------------------------------------------- headline --
+
+const metrics = computed(() => ({
+  resources: resources.value.length,
+  accounts: allUsers.value.length,
+  ratings: summary.value.count,
+  average: summary.value.average || 0
+}))
+
+// ------------------------------------------------------------------ charts --
+
+/** Resources per topic, so thin areas of the library are visible at a glance. */
+const byTopic = computed(() => {
+  const counts = new Map()
+  resources.value.forEach((r) => counts.set(r.topic, (counts.get(r.topic) || 0) + 1))
+  return [...counts.entries()]
+    .map(([label, value]) => ({ label, value }))
+    .sort((a, b) => b.value - a.value)
+})
+
+/** How the scores are spread, not just their mean. An average of 4 made of
+ *  4,4,4 is a different library from one made of 5,5,2. */
+const scoreSpread = computed(() =>
+  [1, 2, 3, 4, 5].map((score) => ({
+    label: `${score}★`,
+    value: summary.value.distribution?.[score - 1] || 0
+  }))
+)
+
+/** Year levels grouped into the bands schools actually plan around. */
+const byBand = computed(() => {
+  const bands = [
+    { label: 'Years 1–3', min: 1, max: 3 },
+    { label: 'Years 4–6', min: 4, max: 6 },
+    { label: 'Years 7–9', min: 7, max: 9 },
+    { label: 'Years 10–12', min: 10, max: 12 }
+  ]
+  return bands.map((band) => ({
+    label: band.label,
+    value: resources.value.filter((r) => r.level >= band.min && r.level <= band.max).length
+  }))
+})
+
+// ---------------------------------------------------------------- insights --
+
+/**
+ * Observations rather than numbers.
+ *
+ * Each one answers "so what" about a figure already on the page: where the
+ * library is thin, what nobody has rated, whether one person is carrying the
+ * contributions. These are the things a coordinator would otherwise have to
+ * work out by reading the tables.
+ */
+const insights = computed(() => {
+  const list = []
+  const total = resources.value.length
+  if (total === 0) return list
+
+  // Where the library is thinnest.
+  const thin = [...byTopic.value].sort((a, b) => a.value - b.value)[0]
+  if (thin) {
+    list.push({
+      tone: 'info',
+      text: `${thin.topic || thin.label} is the thinnest topic with ${thin.value} ${thin.value === 1 ? 'resource' : 'resources'}. New contributions would help most here.`
+    })
+  }
+
+  // Resources nobody has rated yet.
+  const unrated = resources.value.filter((r) => aggregate(r.id).count === 0)
+  if (unrated.length > 0) {
+    list.push({
+      tone: 'warn',
+      text: `${unrated.length} of ${total} resources have no ratings yet, so their quality is unknown.`
+    })
+  }
+
+  // Age band with no coverage at all.
+  const emptyBands = byBand.value.filter((b) => b.value === 0)
+  if (emptyBands.length > 0) {
+    list.push({
+      tone: 'warn',
+      text: `Nothing covers ${emptyBands.map((b) => b.label.toLowerCase()).join(' or ')}.`
+    })
+  }
+
+  // One person carrying the library is a risk worth naming.
+  const byPerson = new Map()
+  resources.value.forEach((r) =>
+    byPerson.set(r.contributor, (byPerson.get(r.contributor) || 0) + 1)
+  )
+  const top = [...byPerson.entries()].sort((a, b) => b[1] - a[1])[0]
+  if (top && top[1] / total > 0.4) {
+    list.push({
+      tone: 'info',
+      text: `${top[0]} contributed ${top[1]} of ${total} resources, which is most of the library.`
+    })
+  }
+
+  // Time cost, because an hour-long activity is a different ask from ten minutes.
+  const minutes = resources.value.map((r) => r.minutes)
+  if (minutes.length > 0) {
+    const long = minutes.filter((m) => m >= 120).length
+    if (long > 0) {
+      list.push({
+        tone: 'info',
+        text: `${long} ${long === 1 ? 'resource needs' : 'resources need'} two hours or more, so they will not fit a single lesson.`
+      })
+    }
+  }
+
+  return list
+})
+
+/** The three best and the ones struggling, so the dashboard points somewhere. */
+const ranked = computed(() =>
+  resources.value
+    .map((r) => ({ ...r, score: aggregate(r.id) }))
+    .filter((r) => r.score.count > 0)
+    .sort((a, b) => b.score.average - a.score.average)
+)
+
+const bestRated = computed(() => ranked.value.slice(0, 3))
+const needsAttention = computed(() =>
+  [...ranked.value].reverse().filter((r) => r.score.average < 4).slice(0, 3)
+)
+
+// ------------------------------------------------------------------ tables --
+
+const resourceRows = computed(() =>
+  resources.value.map((item) => {
+    const score = aggregate(item.id)
+    return {
+      id: item.id,
+      title: item.title,
+      topic: item.topic,
+      level: item.level,
+      minutes: item.minutes,
+      contributor: item.contributor,
+      rating: score.count ? score.average : 0,
+      ratingCount: score.count,
+      createdAt: item.createdAt
+    }
+  })
+)
+
+const ratingRows = computed(() =>
+  ratings.value.map((item) => ({
+    id: item.id,
+    userName: item.userName,
+    resource:
+      resources.value.find((r) => String(r.id) === String(item.resourceId))?.title ||
+      'Removed resource',
+    resourceId: item.resourceId,
+    score: item.score,
+    comment: item.comment || '',
+    createdAt: item.createdAt
+  }))
+)
+
+const accountRows = computed(() =>
+  allUsers.value.map((user) => ({
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: ROLES[user.role]?.label || user.role,
+    roleId: user.role,
+    contributed: resources.value.filter((r) => r.contributorId === user.id).length,
+    rated: ratings.value.filter((r) => r.userId === user.id).length,
+    createdAt: user.createdAt
+  }))
+)
+
+const resourceColumns = [
+  { key: 'title', label: 'Title', width: '26%' },
+  { key: 'topic', label: 'Topic', width: '14%' },
+  { key: 'level', label: 'Year', type: 'number', width: '7%' },
+  { key: 'minutes', label: 'Minutes', type: 'number', width: '9%' },
+  { key: 'contributor', label: 'Contributor', width: '16%' },
+  { key: 'rating', label: 'Rating', type: 'number', width: '14%' },
+  { key: 'createdAt', label: 'Added', type: 'date', width: '14%', format: (v) => formatDate(v) }
+]
+
+const ratingColumns = [
+  { key: 'userName', label: 'Person', width: '16%' },
+  { key: 'resource', label: 'Resource', width: '24%' },
+  { key: 'score', label: 'Score', type: 'number', width: '8%' },
+  { key: 'comment', label: 'Comment', width: '36%' },
+  { key: 'createdAt', label: 'Posted', type: 'date', width: '16%', format: (v) => formatDate(v) }
+]
+
+const accountColumns = [
+  { key: 'name', label: 'Name', width: '22%' },
+  { key: 'email', label: 'Email', width: '26%' },
+  { key: 'role', label: 'Role', width: '18%' },
+  { key: 'contributed', label: 'Shared', type: 'number', width: '9%' },
+  { key: 'rated', label: 'Rated', type: 'number', width: '9%' },
+  { key: 'createdAt', label: 'Joined', type: 'date', width: '16%', format: (v) => formatDate(v) }
+]
+
+// ----------------------------------------------------------------- actions --
+
+async function changeRole(row, event) {
+  const next = event.target.value
+  const ok = await setRole(row.id, next)
+  notice.value = ok
+    ? { tone: 'ok', text: `${row.name} is now a ${ROLES[next].label.toLowerCase()}.` }
+    : { tone: 'bad', text: 'That role could not be changed. You cannot change your own role.' }
+  if (!ok) event.target.value = row.roleId
+}
+
+async function remove(row) {
+  if (!can('resource.manage')) return
+  try {
+    await removeResource(row.id)
+    notice.value = { tone: 'ok', text: `Removed "${row.title}" from the library.` }
+  } catch (error) {
+    notice.value = { tone: 'bad', text: error.message || 'That resource could not be removed.' }
+  }
+  confirming.value = null
+}
+</script>
+
+<template>
+  <div class="page">
+    <header class="hero">
+      <div class="shell hero__inner">
+        <div>
+          <span class="badge badge--alert">
+            <span class="badge__dot" aria-hidden="true"></span>
+            Coordinator only
+          </span>
+          <h1 class="hero__title">Admin dashboard</h1>
+        </div>
+
+        <div class="hero__you panel">
+          <span class="avatar" :class="`avatar--${avatarTone(currentUser.id)}`" aria-hidden="true">
+            {{ initials(currentUser.name) }}
+          </span>
+          <span class="hero__whoami">
+            <strong>{{ currentUser.name }}</strong>
+            <span class="mono hero__email">{{ currentUser.email }}</span>
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <div class="shell body">
+      <Transition name="slide">
+        <p v-if="notice" class="notice" :class="`notice--${notice.tone}`" role="status">
+          {{ notice.text }}
+          <button class="notice__close" type="button" aria-label="Dismiss" @click="notice = null">
+            &times;
+          </button>
+        </p>
+      </Transition>
+
+      <section class="metrics" aria-label="Platform totals">
+        <div class="metric" style="--metric-accent: var(--moss)">
+          <span class="metric__value">{{ metrics.resources }}</span>
+          <span class="metric__label">resources</span>
+        </div>
+        <div class="metric" style="--metric-accent: var(--sky)">
+          <span class="metric__value">{{ metrics.accounts }}</span>
+          <span class="metric__label">accounts</span>
+        </div>
+        <div class="metric" style="--metric-accent: var(--ember)">
+          <span class="metric__value">{{ metrics.ratings }}</span>
+          <span class="metric__label">ratings</span>
+        </div>
+        <div class="metric" style="--metric-accent: var(--topic-energy)">
+          <span class="metric__value">{{ metrics.average || '—' }}</span>
+          <span class="metric__label">mean score</span>
+        </div>
+      </section>
+
+      <div class="tabs" role="tablist" aria-label="Admin sections">
+        <button
+          v-for="item in TABS"
+          :key="item.id"
+          :id="`tab-${item.id}`"
+          class="tab"
+          :class="{ 'tab--on': tab === item.id }"
+          type="button"
+          role="tab"
+          :aria-selected="tab === item.id"
+          :aria-controls="`panel-${item.id}`"
+          @click="tab = item.id"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+
+      <!-- ------------------------------------------------------ overview -- -->
+      <div
+        v-show="tab === 'overview'"
+        id="panel-overview"
+        role="tabpanel"
+        aria-labelledby="tab-overview"
+      >
+        <section v-if="insights.length" class="insights panel">
+          <h2 class="insights__title mono">What stands out</h2>
+          <ul class="insights__list">
+            <li v-for="(item, index) in insights" :key="index" class="insight">
+              <span class="insight__mark" :class="`insight__mark--${item.tone}`" aria-hidden="true"></span>
+              {{ item.text }}
+            </li>
+          </ul>
+        </section>
+
+        <div class="charts">
+          <BarChart
+            title="Resources by topic"
+            subtitle="Where the library is thick and where it is thin"
+            :data="byTopic"
+            value-label="Resources"
+          />
+          <BarChart
+            title="Score distribution"
+            subtitle="How ratings are spread, not just their mean"
+            :data="scoreSpread"
+            orientation="vertical"
+            value-label="Ratings"
+          />
+          <BarChart
+            title="Year level coverage"
+            subtitle="Which school bands have something to teach"
+            :data="byBand"
+            value-label="Resources"
+          />
+        </div>
+
+        <div class="lists">
+          <section class="panel list-card">
+            <h2 class="list-card__title">Best rated</h2>
+            <ul v-if="bestRated.length" class="list">
+              <li v-for="item in bestRated" :key="item.id" class="list__row">
+                <RouterLink :to="`/resource/${item.id}`" class="list__link">
+                  {{ item.title }}
+                </RouterLink>
+                <span class="list__meta">
+                  <StarRating :model-value="item.score.average" readonly size="small" :label="item.title" />
+                  <span class="mono list__count">{{ item.score.average }} ({{ item.score.count }})</span>
+                </span>
+              </li>
+            </ul>
+            <p v-else class="list__empty">Nothing rated yet.</p>
+          </section>
+
+          <section class="panel list-card">
+            <h2 class="list-card__title">Needs attention</h2>
+            <ul v-if="needsAttention.length" class="list">
+              <li v-for="item in needsAttention" :key="item.id" class="list__row">
+                <RouterLink :to="`/resource/${item.id}`" class="list__link">
+                  {{ item.title }}
+                </RouterLink>
+                <span class="list__meta">
+                  <StarRating :model-value="item.score.average" readonly size="small" :label="item.title" />
+                  <span class="mono list__count">{{ item.score.average }} ({{ item.score.count }})</span>
+                </span>
+              </li>
+            </ul>
+            <p v-else class="list__empty">Nothing is rating below four.</p>
+          </section>
+        </div>
+      </div>
+
+      <!-- ----------------------------------------------------- resources -- -->
+      <div
+        v-show="tab === 'resources'"
+        id="panel-resources"
+        role="tabpanel"
+        aria-labelledby="tab-resources"
+      >
+        <DataTable
+          :columns="resourceColumns"
+          :rows="resourceRows"
+          caption="All resources"
+          :empty-message="
+            libraryState.status === 'ready'
+              ? 'No resources match those filters.'
+              : 'Loading resources...'
+          "
+        >
+          <template #actions="{ rows }">
+            <ExportButtons
+              :rows="rows"
+              :columns="resourceColumns"
+              name="climate-classroom-resources"
+              title="Climate Classroom resources"
+              subtitle="Exported from the admin dashboard"
+            />
+          </template>
+
+          <template #cell-title="{ row }">
+            <RouterLink :to="`/resource/${row.id}`" class="row-link">{{ row.title }}</RouterLink>
+            <button
+              v-if="confirming === row.id"
+              class="inline-btn inline-btn--go"
+              type="button"
+              @click="remove(row)"
+            >
+              Confirm remove
+            </button>
+            <button
+              v-else
+              class="inline-btn"
+              type="button"
+              @click="confirming = row.id"
+            >
+              Remove
+            </button>
+          </template>
+
+          <template #cell-topic="{ value }">
+            <span class="chip" :style="{ '--chip': topicColour(value) }">{{ value }}</span>
+          </template>
+
+          <template #cell-rating="{ row }">
+            <span v-if="row.ratingCount" class="score">
+              <StarRating :model-value="row.rating" readonly size="small" :label="row.title" />
+              <span class="score__text mono">{{ row.rating }} ({{ row.ratingCount }})</span>
+            </span>
+            <span v-else class="mono score__text">Not rated</span>
+          </template>
+        </DataTable>
+      </div>
+
+      <!-- ------------------------------------------------------- ratings -- -->
+      <div
+        v-show="tab === 'ratings'"
+        id="panel-ratings"
+        role="tabpanel"
+        aria-labelledby="tab-ratings"
+      >
+        <DataTable
+          :columns="ratingColumns"
+          :rows="ratingRows"
+          caption="All ratings"
+          empty-message="No ratings match those filters."
+        >
+          <template #actions="{ rows }">
+            <ExportButtons
+              :rows="rows"
+              :columns="ratingColumns"
+              name="climate-classroom-ratings"
+              title="Climate Classroom ratings"
+              subtitle="Exported from the admin dashboard"
+            />
+          </template>
+
+          <template #cell-score="{ value }">
+            <StarRating :model-value="value" readonly size="small" :label="`${value} out of 5`" />
+          </template>
+
+          <template #cell-resource="{ row }">
+            <RouterLink :to="`/resource/${row.resourceId}`" class="row-link">
+              {{ row.resource }}
+            </RouterLink>
+          </template>
+
+          <template #cell-comment="{ value }">
+            <span v-if="value" class="comment">{{ value }}</span>
+            <span v-else class="mono score__text">No comment</span>
+          </template>
+        </DataTable>
+      </div>
+
+      <!-- ------------------------------------------------------ accounts -- -->
+      <div
+        v-show="tab === 'accounts'"
+        id="panel-accounts"
+        role="tabpanel"
+        aria-labelledby="tab-accounts"
+      >
+        <DataTable
+          :columns="accountColumns"
+          :rows="accountRows"
+          caption="All accounts"
+          empty-message="No accounts match those filters."
+        >
+          <template #actions="{ rows }">
+            <ExportButtons
+              :rows="rows"
+              :columns="accountColumns"
+              name="climate-classroom-accounts"
+              title="Climate Classroom accounts"
+              subtitle="Exported from the admin dashboard"
+            />
+          </template>
+
+          <template #cell-name="{ row }">
+            <span class="person">
+              <span
+                class="avatar avatar--small"
+                :class="`avatar--${avatarTone(row.id)}`"
+                aria-hidden="true"
+              >{{ initials(row.name) }}</span>
+              {{ row.name }}
+              <span v-if="row.id === currentUser.id" class="badge person__self">you</span>
+            </span>
+          </template>
+
+          <template #cell-role="{ row }">
+            <label class="visually-hidden" :for="`role-${row.id}`">Role for {{ row.name }}</label>
+            <select
+              :id="`role-${row.id}`"
+              class="role-select"
+              :value="row.roleId"
+              :disabled="row.id === currentUser.id"
+              @change="changeRole(row, $event)"
+            >
+              <option v-for="option in roles" :key="option.id" :value="option.id">
+                {{ option.label }}
+              </option>
+            </select>
+          </template>
+        </DataTable>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.page { padding-bottom: 3rem; }
+
+.hero {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ember) 6%, var(--card)) 0%,
+    var(--card) 100%
+  );
+  border-bottom: 1px solid var(--line);
+  padding: 2.25rem 0 1.75rem;
+  margin-bottom: 2rem;
+}
+
+.hero__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  justify-content: space-between;
+}
+
+.hero__title { margin: 0.75rem 0 0; }
+
+.hero__you {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  align-self: flex-start;
+}
+
+.hero__whoami {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.hero__email {
+  font-size: 0.66rem;
+  color: var(--ink-faint);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-left: 3px solid var(--moss);
+  background: var(--card);
+  border-radius: var(--radius);
+  padding: 0.7rem 0.9rem;
+  margin: 0 0 1.5rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.notice--bad {
+  border-left-color: var(--ember);
+  background: var(--warn-bg);
+}
+
+.notice__close {
+  border: 0;
+  background: none;
+  font-size: 1.2rem;
+  line-height: 1;
+  color: var(--ink-faint);
+  cursor: pointer;
+  padding: 0 0.2rem;
+}
+
+.slide-enter-active,
+.slide-leave-active { transition: opacity 0.2s ease, transform 0.2s ease; }
+.slide-enter-from,
+.slide-leave-to { opacity: 0; transform: translateY(-4px); }
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin: 2rem 0 1.25rem;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+.tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  padding: 0.5rem 0.85rem;
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  font-size: 0.92rem;
+  color: var(--ink-faint);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab:hover { color: var(--ink); }
+
+.tab--on {
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom-color: var(--ember);
+}
+
+/* ------------------------------------------------------------- insights -- */
+
+.insights {
+  padding: 1.1rem 1.2rem;
+  margin-bottom: 1.25rem;
+}
+
+.insights__title {
+  font-size: 0.64rem;
+  color: var(--ink-faint);
+  margin: 0 0 0.75rem;
+}
+
+.insights__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.insight {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.4rem 0;
+  font-size: 0.93rem;
+  color: var(--ink-soft);
+}
+
+.insight__mark {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-top: 0.5rem;
+}
+
+.insight__mark--info { background: var(--sky); }
+.insight__mark--warn { background: var(--ember); }
+
+/* --------------------------------------------------------------- charts -- */
+
+.charts {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: 1fr;
+  /* Charts differ in height; stretching them to match leaves dead space. */
+  align-items: start;
+  margin-bottom: 1.25rem;
+}
+
+.lists {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: 1fr;
+}
+
+.list-card { padding: 1.1rem 1.2rem; }
+
+.list-card__title {
+  font-size: 0.98rem;
+  margin: 0 0 0.75rem;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.list__link {
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 0.92rem;
+}
+
+.list__link:hover { color: var(--sky); }
+
+.list__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.list__count { font-size: 0.62rem; color: var(--ink-faint); }
+
+.list__empty {
+  margin: 0;
+  color: var(--ink-faint);
+  font-style: italic;
+  font-size: 0.9rem;
+}
+
+/* ---------------------------------------------------------- table cells -- */
+
+.chip {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--chip) 40%, transparent);
+  color: var(--chip);
+  background: color-mix(in srgb, var(--chip) 8%, white);
+  white-space: nowrap;
+}
+
+.row-link {
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.row-link:hover { color: var(--sky); }
+
+.inline-btn {
+  display: block;
+  margin-top: 0.25rem;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+
+.inline-btn:hover { color: var(--ember); }
+.inline-btn--go { color: var(--ember); font-weight: 700; }
+
+.score { display: inline-flex; align-items: center; gap: 0.35rem; }
+.score__text { font-size: 0.65rem; color: var(--ink-faint); }
+
+.comment {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+
+.person { display: inline-flex; align-items: center; gap: 0.45rem; }
+
+.person__self {
+  font-size: 0.55rem;
+  padding: 0.1rem 0.4rem;
+}
+
+.role-select {
+  width: auto;
+  min-width: 9.5rem;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.85rem;
+}
+
+/* ----------------------------------------------------------- responsive -- */
+
+@media (min-width: 768px) {
+  .hero__inner { flex-direction: row; align-items: flex-start; }
+  .lists { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (min-width: 992px) {
+  .charts { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (min-width: 1400px) {
+  .charts { grid-template-columns: repeat(3, 1fr); }
+}
+</style>

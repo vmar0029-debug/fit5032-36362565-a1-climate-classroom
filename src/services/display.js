@@ -40,3 +40,39 @@ const TOPIC_VARS = {
 export function topicColour(topic) {
   return TOPIC_VARS[topic] || 'var(--topic-default)'
 }
+
+/**
+ * Formats a date for display.
+ *
+ * Firestore returns a Timestamp object rather than a Date, and a document
+ * written with serverTimestamp() briefly reports null on the writer's own
+ * device before the server value comes back. This handles all three cases so
+ * no view has to.
+ */
+export function formatDate(value) {
+  if (!value) return 'Just now'
+
+  const date =
+    typeof value.toDate === 'function'
+      ? value.toDate()
+      : value instanceof Date
+        ? value
+        : new Date(value)
+
+  if (Number.isNaN(date.getTime())) return 'Unknown'
+
+  return date.toLocaleDateString('en-AU', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
+  })
+}
+
+/** Milliseconds since epoch, for sorting mixed timestamp shapes. */
+export function toMillis(value) {
+  if (!value) return Date.now()
+  if (typeof value.toMillis === 'function') return value.toMillis()
+  if (value instanceof Date) return value.getTime()
+  const parsed = new Date(value).getTime()
+  return Number.isNaN(parsed) ? 0 : parsed
+}

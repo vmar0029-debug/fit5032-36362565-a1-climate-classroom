@@ -8,13 +8,12 @@ import { avatarTone, initials } from '@/services/display'
 
 const { currentUser, role, can } = useAuth()
 const { contributionsBy, findById } = useLibrary()
-const { state: ratingState } = useRatings()
+const { ratingsBy } = useRatings()
 
 const mine = computed(() => contributionsBy(currentUser.value.id))
 
 const myRatings = computed(() =>
-  ratingState.own
-    .filter((r) => r.userId === currentUser.value.id)
+  ratingsBy(currentUser.value.id)
     .map((r) => ({ ...r, resource: findById(r.resourceId) }))
     .filter((r) => r.resource)
 )

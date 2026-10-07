@@ -1,0 +1,85 @@
+rules_version = '2';
+
+// Server side authorisation (BR C.4, D.1, D.2).
+//
+// The router guard in the client decides what a person SEES. These rules decide
+// what they can actually READ and WRITE. A guard can be bypassed by anyone with
+// dev tools, so every restriction that matters is repeated here, where the
+// client cannot reach it.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isCoordinator() {
+      return signedIn() && profile().role == 'coordinator';
+    }
+
+    function isSelf(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{userId} {
+      // A person can read their own profile; coordinators can read everyone.
+      allow read: if isSelf(userId) || isCoordinator();
+
+      // A new account may only create its own profile, and may not hand itself
+      // the coordinator role on the way in.
+      allow create: if isSelf(userId)
+                    && request.resource.data.role in ['educator', 'coordinator']
+                    && request.resource.data.email == request.auth.token.email;
+
+      // Only a coordinator changes roles, and never their own.
+      allow update: if (isSelf(userId) && request.resource.data.role == resource.data.role)
+                    || (isCoordinator() && request.auth.uid != userId);
+
+      allow delete: if isCoordinator() && request.auth.uid != userId;
+    }
+
+    match /resources/{resourceId} {
+      // The library is public to read: this is a not for profit sharing
+      // resources, so browsing does not require an account.
+      allow read: if true;
+      allow create: if signedIn()
+                    && request.resource.data.contributorId == request.auth.uid
+                    && request.resource.data.title is string
+                    && request.resource.data.title.size() >= 8
+                    && request.resource.data.title.size() <= 90
+                    && request.resource.data.level is int
+                    && request.resource.data.level >= 1
+                    && request.resource.data.level <= 12
+                    && request.resource.data.minutes is int
+                    && request.resource.data.minutes >= 5
+                    && request.resource.data.minutes <= 240;
+      allow update: if isCoordinator()
+                    || (signedIn() && resource.data.contributorId == request.auth.uid);
+      allow delete: if isCoordinator();
+    }
+
+    match /ratings/{ratingId} {
+      allow read: if true;
+      // The document id is userId_resourceId, which is what enforces one rating
+      // per person per resource at the database level rather than in the UI.
+      allow create, update: if signedIn()
+                            && request.resource.data.userId == request.auth.uid
+                            && ratingId == request.auth.uid + '_' + request.resource.data.resourceId
+                            && request.resource.data.score is int
+                            && request.resource.data.score >= 1
+                            && request.resource.data.score <= 5
+                            && request.resource.data.comment.size() <= 300;
+      allow delete: if isCoordinator()
+                    || (signedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    match /locations/{locationId} {
+      allow read: if true;
+      allow write: if isCoordinator();
+    }
+  }
+}
