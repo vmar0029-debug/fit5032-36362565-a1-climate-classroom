@@ -6,3 +6,5 @@ dist
 functions/node_modules
 functions/.env
 .firebase
+service-account.json
+*-firebase-adminsdk-*.json

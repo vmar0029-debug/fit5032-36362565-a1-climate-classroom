@@ -60,5 +60,6 @@ export const COLLECTIONS = {
   users: 'users',
   resources: 'resources',
   ratings: 'ratings',
-  locations: 'locations'
+  locations: 'locations',
+  trips: 'trips'
 }

@@ -42,6 +42,7 @@ const ACCOUNTS = [
 
 const RESOURCES = JSON.parse(readFileSync(new URL('../public/data/resources.json', import.meta.url), 'utf8'))
 const RATINGS = JSON.parse(readFileSync(new URL('../public/data/ratings.json', import.meta.url), 'utf8'))
+const LOCATIONS = JSON.parse(readFileSync(new URL('../public/data/locations.json', import.meta.url), 'utf8'))
 
 async function ensureAccount({ email, password, name, role }) {
   let user
@@ -114,6 +115,19 @@ async function run() {
   }
   await ratingBatch.commit()
   console.log(`  ratings  ${written}`)
+
+  // Excursion venues for the map (BR E.2). Fixed ids, so re-running the seed
+  // updates them rather than adding duplicates.
+  const locationBatch = db.batch()
+  for (const { id, ...venue } of LOCATIONS) {
+    locationBatch.set(db.collection('locations').doc(id), {
+      ...venue,
+      addedBy: coordinatorUid,
+      createdAt: FieldValue.serverTimestamp()
+    })
+  }
+  await locationBatch.commit()
+  console.log(`  locations ${LOCATIONS.length}`)
 
   console.log('Done.')
 }

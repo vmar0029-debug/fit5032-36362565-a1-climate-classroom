@@ -1,0 +1,102 @@
+[
+  {
+    "id": "ceres",
+    "name": "CERES Community Environment Park",
+    "type": "Environment park",
+    "address": "8 Lee St, Brunswick East VIC 3057",
+    "lat": -37.7675,
+    "lng": 144.9843,
+    "summary": "Urban farm and sustainability centre that runs school programs on food, water and energy.",
+    "topics": ["Energy", "Water", "Waste"]
+  },
+  {
+    "id": "rbg-melbourne",
+    "name": "Royal Botanic Gardens Melbourne",
+    "type": "Garden",
+    "address": "Birdwood Ave, South Yarra VIC 3141",
+    "lat": -37.8304,
+    "lng": 144.9796,
+    "summary": "Living plant collections, a good fit for lessons on biodiversity and changing climates.",
+    "topics": ["Biodiversity", "Climate science"]
+  },
+  {
+    "id": "melbourne-museum",
+    "name": "Melbourne Museum",
+    "type": "Museum",
+    "address": "11 Nicholson St, Carlton VIC 3053",
+    "lat": -37.8033,
+    "lng": 144.9717,
+    "summary": "Natural science galleries that help students connect past climates with the present.",
+    "topics": ["Climate science", "Biodiversity"]
+  },
+  {
+    "id": "scienceworks",
+    "name": "Scienceworks",
+    "type": "Museum",
+    "address": "2 Booker St, Spotswood VIC 3015",
+    "lat": -37.8293,
+    "lng": 144.8879,
+    "summary": "Hands on science museum with exhibits on energy, sound and how things work.",
+    "topics": ["Energy", "Climate science"]
+  },
+  {
+    "id": "collingwood-farm",
+    "name": "Collingwood Children's Farm",
+    "type": "Farm",
+    "address": "18 St Heliers St, Abbotsford VIC 3067",
+    "lat": -37.8022,
+    "lng": 145.0066,
+    "summary": "Riverside working farm, useful for lessons on soil, compost and food waste.",
+    "topics": ["Waste", "Biodiversity"]
+  },
+  {
+    "id": "port-phillip-ecocentre",
+    "name": "Port Phillip EcoCentre",
+    "type": "Environment park",
+    "address": "55A Blessington St, St Kilda VIC 3182",
+    "lat": -37.869,
+    "lng": 144.9806,
+    "summary": "Community environment centre focused on the bay, litter and coastal habitats.",
+    "topics": ["Water", "Waste", "Biodiversity"]
+  },
+  {
+    "id": "rbg-cranbourne",
+    "name": "Royal Botanic Gardens Cranbourne",
+    "type": "Garden",
+    "address": "1000 Ballarto Rd, Cranbourne VIC 3977",
+    "lat": -38.1236,
+    "lng": 145.2718,
+    "summary": "Large native bushland reserve and the Australian Garden, good for whole day visits.",
+    "topics": ["Biodiversity", "Water"]
+  },
+  {
+    "id": "melbourne-zoo",
+    "name": "Melbourne Zoo",
+    "type": "Wildlife",
+    "address": "Elliott Ave, Parkville VIC 3052",
+    "lat": -37.7841,
+    "lng": 144.9515,
+    "summary": "Conservation programs that link animal habitats to climate and land use.",
+    "topics": ["Biodiversity", "Climate science"]
+  },
+  {
+    "id": "edendale",
+    "name": "Edendale Community Environment Farm",
+    "type": "Farm",
+    "address": "30 Gastons Rd, Eltham VIC 3095",
+    "lat": -37.7205,
+    "lng": 145.1486,
+    "summary": "Council run farm with demonstrations of water saving, solar and waste reduction.",
+    "topics": ["Energy", "Water", "Waste"]
+  },
+  {
+    "id": "monash-clayton",
+    "name": "Monash University, Clayton",
+    "type": "University",
+    "address": "Wellington Rd, Clayton VIC 3800",
+    "lat": -37.9105,
+    "lng": 145.134,
+    "summary": "Campus outreach events on renewable energy and climate research for senior students.",
+    "topics": ["Energy", "Climate science"]
+  }
+]

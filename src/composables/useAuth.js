@@ -32,7 +32,7 @@ export const ROLES = {
   educator: {
     id: 'educator',
     label: 'Educator',
-    can: ['library.view', 'resource.create', 'resource.rate']
+    can: ['library.view', 'resource.create', 'resource.rate', 'trip.plan']
   },
   coordinator: {
     id: 'coordinator',
@@ -41,6 +41,8 @@ export const ROLES = {
       'library.view',
       'resource.create',
       'resource.rate',
+      'trip.plan',
+      'trips.view',
       'resource.manage',
       'users.manage',
       'email.send',

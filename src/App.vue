@@ -1,13 +1,18 @@
 <script setup>
-import { onMounted } from 'vue'
+import { onMounted, watch } from 'vue'
 import SiteNav from '@/components/SiteNav.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useLibrary } from '@/composables/useLibrary'
 import { useRatings } from '@/composables/useRatings'
+import { useTrips } from '@/composables/useTrips'
 
-const { init } = useAuth()
+const { init, currentUser } = useAuth()
 const { loadResources } = useLibrary()
 const { loadRatings } = useRatings()
+const { watchMine } = useTrips()
+
+// Saved trips follow whoever is signed in: start on sign in, clear on sign out.
+watch(() => currentUser.value?.id, (id) => watchMine(id))
 
 onMounted(async () => {
   await init()

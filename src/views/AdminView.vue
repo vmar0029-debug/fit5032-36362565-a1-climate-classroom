@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import DataTable from '@/components/DataTable.vue'
 import ExportButtons from '@/components/ExportButtons.vue'
 import BarChart from '@/components/BarChart.vue'
@@ -8,6 +8,8 @@ import { useLibrary } from '@/composables/useLibrary'
 import { useRatings } from '@/composables/useRatings'
 import { useAuth, ROLES } from '@/composables/useAuth'
 import { avatarTone, formatDate, initials, topicColour } from '@/services/display'
+import { useTrips } from '@/composables/useTrips'
+import { TRAVEL_MODES } from '@/services/geo'
 
 const { resources, state: libraryState, removeResource } = useLibrary()
 const { all: ratings, aggregate, summary } = useRatings()
@@ -17,13 +19,17 @@ const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'resources', label: 'Resources' },
   { id: 'ratings', label: 'Ratings' },
-  { id: 'accounts', label: 'Accounts' }
+  { id: 'accounts', label: 'Accounts' },
+  { id: 'trips', label: 'Trips' }
 ]
 
 const tab = ref('overview')
 const notice = ref(null)
 const confirming = ref(null)
 const roles = Object.values(ROLES)
+
+const { allTrips, watchAll } = useTrips()
+onMounted(() => { if (can('trips.view')) watchAll() })
 
 // ---------------------------------------------------------------- headline --
 
@@ -196,6 +202,27 @@ const accountRows = computed(() =>
     createdAt: user.createdAt
   }))
 )
+
+const tripRows = computed(() =>
+  allTrips.value.map((trip) => ({
+    id: trip.id,
+    tripDate: trip.tripDate || '',
+    venueName: trip.venueName,
+    userName: trip.userName,
+    mode: TRAVEL_MODES.find((m) => m.id === trip.mode)?.label || trip.mode,
+    distanceKm: trip.distanceKm,
+    note: trip.note || ''
+  }))
+)
+
+const tripColumns = [
+  { key: 'tripDate', label: 'Date', type: 'date', width: '14%', format: (v) => v || 'Not set' },
+  { key: 'venueName', label: 'Venue', width: '26%' },
+  { key: 'userName', label: 'Educator', width: '16%' },
+  { key: 'mode', label: 'Mode', width: '10%' },
+  { key: 'distanceKm', label: 'Km', type: 'number', width: '8%' },
+  { key: 'note', label: 'Note', width: '26%' }
+]
 
 const resourceColumns = [
   { key: 'title', label: 'Title', width: '26%' },
@@ -540,6 +567,31 @@ async function remove(row) {
                 {{ option.label }}
               </option>
             </select>
+          </template>
+        </DataTable>
+      </div>
+
+      <!-- --------------------------------------------------------- trips -- -->
+      <div
+        v-show="tab === 'trips'"
+        id="panel-trips"
+        role="tabpanel"
+        aria-labelledby="tab-trips"
+      >
+        <DataTable
+          :columns="tripColumns"
+          :rows="tripRows"
+          caption="Planned excursions"
+          empty-message="No trips have been saved yet."
+        >
+          <template #actions="{ rows }">
+            <ExportButtons
+              :rows="rows"
+              :columns="tripColumns"
+              name="climate-classroom-trips"
+              title="Climate Classroom planned excursions"
+              subtitle="Exported from the admin dashboard"
+            />
           </template>
         </DataTable>
       </div>

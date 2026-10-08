@@ -25,6 +25,12 @@ const routes = [
     meta: { title: 'Resource' }
   },
   {
+    path: '/venues',
+    name: 'venues',
+    component: () => import('@/views/VenuesView.vue'),
+    meta: { title: 'Plan an excursion' }
+  },
+  {
     path: '/contribute',
     name: 'contribute',
     component: () => import('@/views/ContributeView.vue'),

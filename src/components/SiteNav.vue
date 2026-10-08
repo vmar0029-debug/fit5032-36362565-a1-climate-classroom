@@ -13,7 +13,7 @@ watch(() => route.fullPath, () => { open.value = false })
 
 /** The nav only shows what the visitor may actually reach. */
 const links = computed(() => {
-  const list = [{ to: '/', label: 'Library' }]
+  const list = [{ to: '/', label: 'Library' }, { to: '/venues', label: 'Excursions' }]
   if (can('resource.create')) list.push({ to: '/contribute', label: 'Share a resource' })
   if (isAuthenticated.value) list.push({ to: '/dashboard', label: 'Dashboard' })
   if (can('admin.view')) list.push({ to: '/admin', label: 'Admin' })
