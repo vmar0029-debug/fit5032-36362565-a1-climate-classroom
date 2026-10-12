@@ -1,9 +1,10 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { useAuth, ROLES } from '@/composables/useAuth'
+import { useRoute, useRouter } from 'vue-router'
+import { useAuth, ROLES, SELF_SERVICE_ROLES } from '@/composables/useAuth'
 
 const router = useRouter()
+const route = useRoute()
 const { register } = useAuth()
 
 const form = reactive({
@@ -11,7 +12,8 @@ const form = reactive({
   email: '',
   password: '',
   confirm: '',
-  role: 'educator'
+  // The welcome page links here with ?role=educator or ?role=learner.
+  role: SELF_SERVICE_ROLES.includes(route.query.role) ? route.query.role : 'learner'
 })
 
 const touched = reactive({})
@@ -19,7 +21,9 @@ const submitted = ref(false)
 const busy = ref(false)
 const serverErrors = reactive({})
 
-const roles = Object.values(ROLES)
+// Only the self service roles are offered. Coordinators are promoted by
+// another coordinator from the admin Accounts table.
+const roles = SELF_SERVICE_ROLES.map((id) => ROLES[id])
 const emailPattern = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i
 
 /** Strength is reported, not enforced beyond the minimum, so the advice is useful
@@ -55,7 +59,7 @@ const errors = computed(() => {
   if (!form.confirm) found.confirm = 'Type the password again.'
   else if (form.confirm !== form.password) found.confirm = 'The two passwords do not match.'
 
-  if (!ROLES[form.role]) found.role = 'Choose a role.'
+  if (!SELF_SERVICE_ROLES.includes(form.role)) found.role = 'Choose a role.'
 
   for (const [field, message] of Object.entries(serverErrors)) {
     if (message) found[field] = message
@@ -89,7 +93,7 @@ async function submit() {
     return
   }
 
-  router.push('/dashboard')
+  router.push(route.query.redirect || '/dashboard')
 }
 </script>
 

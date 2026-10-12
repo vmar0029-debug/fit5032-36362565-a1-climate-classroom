@@ -30,22 +30,29 @@ service cloud.firestore {
       allow read: if isSelf(userId) || isCoordinator();
 
       // A new account may only create its own profile, and may not hand itself
-      // the coordinator role on the way in.
+      // the coordinator role on the way in: only learner or educator.
       allow create: if isSelf(userId)
-                    && request.resource.data.role in ['educator', 'coordinator']
+                    && request.resource.data.role in ['learner', 'educator']
                     && request.resource.data.email == request.auth.token.email;
 
       // Only a coordinator changes roles, and never their own.
-      allow update: if (isSelf(userId) && request.resource.data.role == resource.data.role)
+      // People may edit their own profile (name, topic alerts) but never their
+      // role. Topic alerts are a short list of topic names.
+      allow update: if (isSelf(userId)
+                        && request.resource.data.role == resource.data.role
+                        && (!('topics' in request.resource.data)
+                            || (request.resource.data.topics is list
+                                && request.resource.data.topics.size() <= 10)))
                     || (isCoordinator() && request.auth.uid != userId);
 
       allow delete: if isCoordinator() && request.auth.uid != userId;
     }
 
     match /resources/{resourceId} {
-      // The library is public to read: this is a not for profit sharing
-      // resources, so browsing does not require an account.
-      allow read: if true;
+      // Full resources are for signed in people. Guests read publicTitles
+      // (title and topic only) instead, so the content cannot be pulled out
+      // of the database without an account.
+      allow read: if signedIn();
       allow create: if signedIn()
                     && request.resource.data.contributorId == request.auth.uid
                     && request.resource.data.title is string
@@ -63,10 +70,14 @@ service cloud.firestore {
     }
 
     match /ratings/{ratingId} {
-      allow read: if true;
+      allow read: if signedIn();
       // The document id is userId_resourceId, which is what enforces one rating
       // per person per resource at the database level rather than in the UI.
+      // Coordinators moderate ratings, so they cannot add their own, and
+      // nobody can rate a resource they contributed themselves.
       allow create, update: if signedIn()
+                            && !isCoordinator()
+                            && get(/databases/$(database)/documents/resources/$(request.resource.data.resourceId)).data.contributorId != request.auth.uid
                             && request.resource.data.userId == request.auth.uid
                             && ratingId == request.auth.uid + '_' + request.resource.data.resourceId
                             && request.resource.data.score is int
@@ -97,6 +108,31 @@ service cloud.firestore {
                     && request.resource.data.topics is list
                     && request.resource.data.topics.size() <= 5;
       allow delete: if isCoordinator();
+    }
+
+    // Saved resources ("Save for later"). Private to the owner; the id is
+    // userId_resourceId so a resource is saved at most once per person.
+    // Coordinators can read and delete them to clean up a removed resource.
+    match /saves/{saveId} {
+      allow read: if (signedIn() && resource.data.userId == request.auth.uid) || isCoordinator();
+      allow create: if signedIn()
+                    && request.resource.data.userId == request.auth.uid
+                    && saveId == request.auth.uid + '_' + request.resource.data.resourceId;
+      allow delete: if (signedIn() && resource.data.userId == request.auth.uid) || isCoordinator();
+    }
+
+    // Titles shown to guests. Written only by the syncPublicTitle Cloud
+    // Function (and the seed script), never from a browser.
+    match /publicTitles/{resourceId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Log of alert emails, written only by Cloud Functions (the Admin SDK
+    // bypasses rules). Coordinators can read it; nobody writes from a browser.
+    match /emailLog/{logId} {
+      allow read: if isCoordinator();
+      allow write: if false;
     }
 
     // Saved excursion trips. Private to their owner; coordinators can read all

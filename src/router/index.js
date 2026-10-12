@@ -18,17 +18,43 @@ const routes = [
     meta: { title: 'Library' }
   },
   {
+    // Home page for visitors who are not signed in. Signed in people are
+    // sent to the library instead (see the guard below).
+    path: '/welcome',
+    name: 'welcome',
+    component: () => import('@/views/LandingView.vue'),
+    meta: { title: 'Welcome', landing: true }
+  },
+  {
+    // Old guest library address. The library is for members now, so this
+    // needs an account and simply shows the library.
+    path: '/library',
+    name: 'browse',
+    redirect: { name: 'library' }
+  },
+  {
     path: '/resource/:id',
     name: 'resource',
     component: () => import('@/views/ResourceDetailView.vue'),
     props: true,
-    meta: { title: 'Resource' }
+    // Guests see titles in the library; opening one needs an account.
+    meta: { title: 'Resource', requiresAuth: true }
+  },
+  {
+    // Links in alert emails point here. Unlike /resource/:id this needs a
+    // signed in user: the guard sends visitors to sign in first, and once
+    // they are in, this hands over to the normal resource page.
+    path: '/r/:id',
+    name: 'resource-link',
+    component: () => import('@/views/ResourceDetailView.vue'),
+    meta: { title: 'Resource', requiresAuth: true },
+    beforeEnter: (to) => ({ name: 'resource', params: { id: to.params.id }, replace: true })
   },
   {
     path: '/venues',
     name: 'venues',
     component: () => import('@/views/VenuesView.vue'),
-    meta: { title: 'Plan an excursion' }
+    meta: { title: 'Plan an excursion', requiresAuth: true }
   },
   {
     path: '/contribute',
@@ -91,6 +117,16 @@ router.beforeEach(async (to) => {
   const { init, isAuthenticated, can } = useAuth()
   await init()
 
+  // Guests arriving at the home page see the welcome page first.
+  if (to.name === 'library' && !isAuthenticated.value) {
+    return { name: 'welcome' }
+  }
+
+  // Signed in people do not need the welcome page.
+  if (to.meta.landing && isAuthenticated.value) {
+    return { name: 'library' }
+  }
+
   if (to.meta.guestOnly && isAuthenticated.value) {
     return { name: 'dashboard' }
   }
@@ -105,6 +141,26 @@ router.beforeEach(async (to) => {
   }
 
   return true
+})
+
+/**
+ * After a new deploy, a tab that was already open still runs the old code and
+ * asks for page files (like AdminView-<oldhash>.js) that no longer exist, so
+ * clicking a link silently does nothing. When that happens, reload once at
+ * the page the person wanted, which fetches the new version.
+ */
+router.onError((error, to) => {
+  const stale = /dynamically imported module|Importing a module script failed|Failed to fetch|Loading chunk/i
+  if (!stale.test(String(error?.message || error))) return
+  const key = 'cc-reloaded-for'
+  try {
+    if (sessionStorage.getItem(key) === to.fullPath) return // already tried once
+    sessionStorage.setItem(key, to.fullPath)
+  } catch {
+    // storage unavailable: still reload, the browser will not loop on success
+  }
+  window.location.assign(router.resolve(to).href)
+  window.location.reload()
 })
 
 router.afterEach((to) => {

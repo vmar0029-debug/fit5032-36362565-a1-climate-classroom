@@ -1,16 +1,37 @@
 <script setup>
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import ResourceCard from '@/components/ResourceCard.vue'
 import { topicColour } from '@/services/display'
 import { useLibrary } from '@/composables/useLibrary'
 import { useAuth } from '@/composables/useAuth'
 
-const { state, filters, visible, resources, topics, stats, setFilter, clearFilters, retry } =
+const { state, filters, visible, resources, topics, stats, setFilter, clearFilters, retry, isPreview } =
   useLibrary()
 const { can } = useAuth()
+
+// After a coordinator removes a resource from its own page, they land here
+// with a short confirmation of what went.
+const route = useRoute()
+const router = useRouter()
+const removedNotice = computed(() => {
+  const title = route.query.removed
+  if (!title) return ''
+  const n = Number(route.query.ratings || 0)
+  return `Removed "${title}"${n ? ` and its ${n} ${n === 1 ? 'rating' : 'ratings'}` : ''}.`
+})
+function dismissRemoved() {
+  router.replace({ name: 'library' })
+}
 </script>
 
 <template>
   <div class="page shell">
+    <p v-if="removedNotice" class="removed" role="status">
+      {{ removedNotice }}
+      <button type="button" class="removed__close" aria-label="Dismiss" @click="dismissRemoved">&times;</button>
+    </p>
+
     <section class="hero">
       <div class="hero__copy">
         <span class="badge badge--accent">
@@ -29,7 +50,7 @@ const { can } = useAuth()
           <span class="figure__value">{{ stats.topics }}</span>
           <span class="figure__label mono">topics</span>
         </div>
-        <div class="figure">
+        <div v-if="!isPreview" class="figure">
           <span class="figure__value">{{ stats.minutes }}</span>
           <span class="figure__label mono">avg minutes</span>
         </div>
@@ -62,7 +83,7 @@ const { can } = useAuth()
             @input="setFilter('query', $event.target.value)"
           />
         </div>
-        <div>
+        <div v-if="!isPreview">
           <label for="s">Order by</label>
           <select id="s" :value="filters.sort" @change="setFilter('sort', $event.target.value)">
             <option value="title">Title, A to Z</option>
@@ -85,7 +106,7 @@ const { can } = useAuth()
 
     <template v-else>
       <div v-if="visible.length" class="grid">
-        <ResourceCard v-for="item in visible" :key="item.id" :resource="item" />
+        <ResourceCard v-for="item in visible" :key="item.id" :resource="item" :preview="isPreview" />
       </div>
 
       <div v-else class="state state--empty">
@@ -101,6 +122,28 @@ const { can } = useAuth()
 .page {
   padding-top: 2.25rem;
   padding-bottom: 1rem;
+}
+
+.removed {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.7rem 1rem;
+  margin: 0 0 1.5rem;
+  background: color-mix(in srgb, var(--moss) 9%, white);
+  border: 1px solid color-mix(in srgb, var(--moss) 35%, transparent);
+  border-radius: var(--radius);
+  color: var(--moss);
+}
+
+.removed__close {
+  background: none;
+  border: 0;
+  font-size: 1.3rem;
+  line-height: 1;
+  color: inherit;
+  cursor: pointer;
 }
 
 .hero {

@@ -13,6 +13,8 @@ watch(() => route.fullPath, () => { open.value = false })
 
 /** The nav only shows what the visitor may actually reach. */
 const links = computed(() => {
+  // Guests only see the welcome page; everything else needs an account.
+  if (!isAuthenticated.value) return [{ to: '/welcome', label: 'Home' }]
   const list = [{ to: '/', label: 'Library' }, { to: '/venues', label: 'Excursions' }]
   if (can('resource.create')) list.push({ to: '/contribute', label: 'Share a resource' })
   if (isAuthenticated.value) list.push({ to: '/dashboard', label: 'Dashboard' })

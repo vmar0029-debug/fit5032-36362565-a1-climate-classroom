@@ -29,19 +29,26 @@ import { sanitiseText } from '@/services/security'
  * Adding a role is a change to this object, not a hunt through components.
  */
 export const ROLES = {
+  learner: {
+    id: 'learner',
+    label: 'Community learner',
+    can: ['library.view', 'resource.rate', 'resource.save', 'trip.plan', 'topics.subscribe']
+  },
   educator: {
     id: 'educator',
     label: 'Educator',
-    can: ['library.view', 'resource.create', 'resource.rate', 'trip.plan']
+    can: ['library.view', 'resource.create', 'resource.rate', 'resource.save', 'trip.plan']
   },
   coordinator: {
     id: 'coordinator',
     label: 'Program coordinator',
+    // No resource.rate: coordinators moderate ratings, so they do not add
+    // their own scores to the averages they are responsible for.
     can: [
       'library.view',
       'resource.create',
-      'resource.rate',
       'trip.plan',
+      'ratings.moderate',
       'trips.view',
       'resource.manage',
       'users.manage',
@@ -51,7 +58,14 @@ export const ROLES = {
   }
 }
 
-export const DEFAULT_ROLE = 'educator'
+export const DEFAULT_ROLE = 'learner'
+
+/**
+ * The roles a person may pick for themselves at sign up. Coordinator is never
+ * in this list: only an existing coordinator can promote someone, and the
+ * Firestore rules refuse a self assigned coordinator role as well.
+ */
+export const SELF_SERVICE_ROLES = ['learner', 'educator']
 
 const state = reactive({
   /** The Firebase Auth user, trimmed to what the app actually displays. */
@@ -130,7 +144,8 @@ const currentUser = computed(() => {
     id: state.account.id,
     email: state.account.email,
     name: state.profile?.name || state.account.name,
-    role: state.profile?.role || DEFAULT_ROLE
+    role: state.profile?.role || DEFAULT_ROLE,
+    topics: state.profile?.topics || []
   }
 })
 
@@ -203,7 +218,7 @@ function describe(error) {
 
 /** Registration (BR D.1). */
 async function register({ name, email, password, role: requestedRole }) {
-  if (!ROLES[requestedRole]) {
+  if (!SELF_SERVICE_ROLES.includes(requestedRole)) {
     return { ok: false, field: 'role', message: 'Choose one of the listed roles.' }
   }
 
@@ -260,6 +275,18 @@ async function logout() {
   await signOut(auth)
 }
 
+/**
+ * Topics a learner wants email alerts for. Stored on their own profile, which
+ * is what the Cloud Function reads when a new resource is added.
+ */
+async function setTopics(topics) {
+  if (!currentUser.value || !can('topics.subscribe')) return false
+  const clean = [...new Set(topics.map((t) => sanitiseText(t, 40)).filter(Boolean))].slice(0, 10)
+  await updateDoc(doc(db, COLLECTIONS.users, currentUser.value.id), { topics: clean })
+  state.profile = { ...state.profile, topics: clean }
+  return true
+}
+
 /** Coordinator only. Firestore rules enforce the same restriction server side. */
 async function setRole(userId, nextRole) {
   if (!can('users.manage') || !ROLES[nextRole]) return false
@@ -283,6 +310,7 @@ export function useAuth() {
     loginWithGoogle,
     resetPassword,
     logout,
-    setRole
+    setRole,
+    setTopics
   }
 }

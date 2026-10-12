@@ -61,5 +61,8 @@ export const COLLECTIONS = {
   resources: 'resources',
   ratings: 'ratings',
   locations: 'locations',
-  trips: 'trips'
+  trips: 'trips',
+  saves: 'saves',
+  emailLog: 'emailLog',
+  publicTitles: 'publicTitles'
 }

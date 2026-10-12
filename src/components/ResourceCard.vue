@@ -5,7 +5,9 @@ import { useRatings } from '@/composables/useRatings'
 import { topicColour } from '@/services/display'
 
 const props = defineProps({
-  resource: { type: Object, required: true }
+  resource: { type: Object, required: true },
+  // Guest view: title and topic only, with a sign in prompt.
+  preview: { type: Boolean, default: false }
 })
 
 const { aggregate } = useRatings()
@@ -28,6 +30,11 @@ const accent = computed(() => topicColour(props.resource.topic))
         </RouterLink>
       </h3>
 
+      <p v-if="preview" class="card__locked">
+        <span aria-hidden="true">&#128274;</span> Sign in to view this resource
+      </p>
+
+      <template v-else>
       <p class="card__summary">{{ resource.summary }}</p>
 
       <ul class="card__facts mono">
@@ -43,6 +50,7 @@ const accent = computed(() => topicColour(props.resource.topic))
           <template v-else>No ratings</template>
         </span>
       </footer>
+      </template>
     </div>
   </article>
 </template>
@@ -107,6 +115,16 @@ const accent = computed(() => topicColour(props.resource.topic))
 .card__reach {
   position: absolute;
   inset: 0;
+}
+
+.card__locked {
+  margin: auto 0 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--sky);
 }
 
 .card__summary {

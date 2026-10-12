@@ -20,6 +20,14 @@ const state = reactive({
 
 let unsubscribe = null
 
+/** Ratings are for signed in people only (the rules refuse guests). */
+function stop() {
+  if (unsubscribe) unsubscribe()
+  unsubscribe = null
+  state.items = []
+  state.status = 'idle'
+}
+
 function subscribe() {
   if (unsubscribe) return
   state.status = 'loading'
@@ -107,6 +115,7 @@ export function useRatings() {
     state: readonly(state),
     all,
     loadRatings: subscribe,
+    stopRatings: stop,
     forResource,
     aggregate,
     ratingBy,

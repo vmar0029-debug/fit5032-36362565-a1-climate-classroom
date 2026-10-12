@@ -2,13 +2,15 @@ import { computed, reactive, readonly } from 'vue'
 import {
   addDoc,
   collection,
-  deleteDoc,
   doc,
   onSnapshot,
   orderBy,
   query,
+  getDocs,
   serverTimestamp,
-  updateDoc
+  updateDoc,
+  where,
+  writeBatch
 } from 'firebase/firestore'
 import { COLLECTIONS, db } from '@/services/firebase'
 import { sanitiseText } from '@/services/security'
@@ -26,6 +28,9 @@ import { sanitiseText } from '@/services/security'
  */
 const state = reactive({
   status: 'idle', // idle | loading | ready | error
+  // 'full' for signed in people (the resources collection), 'titles' for
+  // guests (the publicTitles collection: title and topic only).
+  mode: 'titles',
   error: '',
   items: [],
   filters: {
@@ -37,12 +42,22 @@ const state = reactive({
 
 let unsubscribe = null
 
-function subscribe() {
-  if (unsubscribe) return
+/**
+ * Guests may only see titles, and the Firestore rules refuse them the
+ * resources collection, so they read publicTitles instead: a copy holding
+ * just the title and topic, kept in sync by a Cloud Function. Signing in or
+ * out swaps the subscription.
+ */
+function subscribe(mode = state.mode) {
+  if (unsubscribe && mode === state.mode) return
+  if (unsubscribe) unsubscribe()
+  state.mode = mode
   state.status = 'loading'
   state.error = ''
+  state.items = []
 
-  const q = query(collection(db, COLLECTIONS.resources), orderBy('createdAt', 'desc'))
+  const source = mode === 'full' ? COLLECTIONS.resources : COLLECTIONS.publicTitles
+  const q = query(collection(db, source), orderBy('createdAt', 'desc'))
 
   unsubscribe = onSnapshot(
     q,
@@ -61,8 +76,11 @@ function retry() {
   if (unsubscribe) unsubscribe()
   unsubscribe = null
   state.status = 'idle'
-  subscribe()
+  subscribe(state.mode)
 }
+
+/** True while showing the guest view (titles only). */
+const isPreview = computed(() => state.mode !== 'full')
 
 const resources = computed(() => state.items)
 
@@ -74,7 +92,7 @@ const visible = computed(() => {
   const matched = state.items.filter((item) => {
     if (state.filters.topic !== 'All topics' && item.topic !== state.filters.topic) return false
     if (!needle) return true
-    return `${item.title} ${item.summary} ${item.topic}`.toLowerCase().includes(needle)
+    return `${item.title} ${item.summary || ''} ${item.topic}`.toLowerCase().includes(needle)
   })
 
   if (state.filters.sort === 'shortest') return [...matched].sort((a, b) => a.minutes - b.minutes)
@@ -88,7 +106,7 @@ const stats = computed(() => {
   return {
     count: list.length,
     topics: new Set(list.map((r) => r.topic)).size,
-    minutes: Math.round(list.reduce((sum, r) => sum + r.minutes, 0) / list.length)
+    minutes: Math.round(list.reduce((sum, r) => sum + (Number(r.minutes) || 0), 0) / list.length)
   }
 })
 
@@ -121,9 +139,28 @@ async function updateResource(id, changes) {
   await updateDoc(doc(db, COLLECTIONS.resources, id), changes)
 }
 
-/** Coordinator only. The Firestore rules enforce that server side. */
+/**
+ * Coordinator only. The Firestore rules enforce that server side.
+ *
+ * Removing a resource also removes everything that points at it: its ratings
+ * and any saved bookmarks. Done in one batch, so either all of it goes or none
+ * of it does, and no rating is left behind for a resource that no longer
+ * exists (which would skew the admin charts).
+ */
 async function removeResource(id) {
-  await deleteDoc(doc(db, COLLECTIONS.resources, id))
+  const key = String(id)
+  const [ratings, saves] = await Promise.all([
+    getDocs(query(collection(db, COLLECTIONS.ratings), where('resourceId', '==', key))),
+    getDocs(query(collection(db, COLLECTIONS.saves), where('resourceId', '==', key)))
+  ])
+
+  const batch = writeBatch(db)
+  ratings.forEach((d) => batch.delete(d.ref))
+  saves.forEach((d) => batch.delete(d.ref))
+  batch.delete(doc(db, COLLECTIONS.resources, key))
+  await batch.commit()
+
+  return { ratings: ratings.size, saves: saves.size }
 }
 
 function contributionsBy(userId) {
@@ -149,6 +186,7 @@ export function useLibrary() {
     visible,
     stats,
     loadResources: subscribe,
+    isPreview,
     retry,
     findById,
     addResource,

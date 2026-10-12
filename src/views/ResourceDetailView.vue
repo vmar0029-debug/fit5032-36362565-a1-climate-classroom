@@ -1,21 +1,91 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import StarRating from '@/components/StarRating.vue'
 import { useLibrary } from '@/composables/useLibrary'
 import { useRatings } from '@/composables/useRatings'
 import { useAuth } from '@/composables/useAuth'
+import { useSaves } from '@/composables/useSaves'
 import { formatDate, toMillis } from '@/services/display'
 
 const props = defineProps({ id: { type: String, required: true } })
 
-const { state, findById } = useLibrary()
-const { aggregate, forResource, ratingBy, rate } = useRatings()
+const router = useRouter()
+const { state, findById, removeResource } = useLibrary()
+const { aggregate, forResource, ratingBy, rate, removeRating } = useRatings()
 const { currentUser, isAuthenticated, can } = useAuth()
+const { isSaved, toggleSave } = useSaves()
+
+/* ------------------------------------------------------ save for later -- */
+
+const saveBusy = ref(false)
+const saveError = ref('')
+const savedHere = computed(() => isSaved(props.id))
+
+async function onToggleSave() {
+  saveBusy.value = true
+  saveError.value = ''
+  try {
+    await toggleSave(props.id, currentUser.value.id)
+  } catch (err) {
+    saveError.value = err.message
+  } finally {
+    saveBusy.value = false
+  }
+}
+
+/* ------------------------------------------- coordinator moderation -- */
+
+const canModerate = computed(() => can('resource.manage'))
+const confirmRemove = ref(false)
+const removing = ref(false)
+const modError = ref('')
+const confirmReview = ref('')
+
+async function removeThis() {
+  if (!confirmRemove.value) {
+    confirmRemove.value = true
+    return
+  }
+  removing.value = true
+  modError.value = ''
+  try {
+    const title = resource.value.title
+    const cleared = await removeResource(props.id)
+    router.push({
+      name: 'library',
+      query: { removed: title, ratings: String(cleared.ratings) }
+    })
+  } catch (err) {
+    modError.value = `Could not remove: ${err.message}`
+    removing.value = false
+    confirmRemove.value = false
+  }
+}
+
+async function removeReview(review) {
+  if (confirmReview.value !== review.id) {
+    confirmReview.value = review.id
+    return
+  }
+  confirmReview.value = ''
+  modError.value = ''
+  try {
+    await removeRating(review.id)
+  } catch (err) {
+    modError.value = `Could not remove that rating: ${err.message}`
+  }
+}
 
 const resource = computed(() => findById(props.id))
 const score = computed(() => aggregate(props.id))
 const reviews = computed(() =>
   [...forResource(props.id)].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))
+)
+
+/** People never rate their own activity, so the averages stay honest. */
+const isOwn = computed(
+  () => Boolean(currentUser.value && resource.value?.contributorId === currentUser.value.id)
 )
 
 const myRating = computed(() =>
@@ -113,8 +183,27 @@ function barWidth(count) {
             </div>
           </dl>
 
+          <div v-if="can('resource.save')" class="actions">
+            <button
+              class="btn"
+              :class="{ 'btn--quiet': savedHere }"
+              type="button"
+              :aria-pressed="savedHere"
+              :disabled="saveBusy"
+              @click="onToggleSave"
+            >
+              {{ savedHere ? 'Saved for later ✓' : 'Save for later' }}
+            </button>
+            <RouterLink v-if="savedHere" to="/dashboard" class="actions__link">See my saved list</RouterLink>
+            <p v-if="saveError" class="error mono" role="alert">{{ saveError }}</p>
+          </div>
+          <p v-else-if="!isAuthenticated" class="actions actions--hint">
+            <RouterLink :to="{ name: 'login', query: { redirect: `/resource/${id}` } }">Sign in</RouterLink>
+            to save this activity for later.
+          </p>
+
           <section class="block">
-            <h2>What people who taught it said</h2>
+            <h2>What people said about it</h2>
 
             <ul v-if="reviews.length" class="reviews">
               <li v-for="review in reviews" :key="review.id" class="review">
@@ -124,13 +213,22 @@ function barWidth(count) {
                 </div>
                 <p v-if="review.comment" class="review__body">{{ review.comment }}</p>
                 <p class="review__date mono">{{ formatDate(review.createdAt) }}</p>
+                <button
+                  v-if="canModerate"
+                  type="button"
+                  class="review__remove"
+                  :aria-label="confirmReview === review.id ? `Confirm removing the rating by ${review.userName}` : `Remove the rating by ${review.userName}`"
+                  @click="removeReview(review)"
+                >
+                  {{ confirmReview === review.id ? 'Click again to remove' : 'Remove rating' }}
+                </button>
               </li>
             </ul>
 
             <p v-else class="empty">No ratings yet.</p>
           </section>
 
-          <section class="block panel">
+          <section v-if="!can('ratings.moderate') && !isOwn" class="block panel">
             <h2>{{ myRating ? 'Update your rating' : 'Rate this resource' }}</h2>
 
             <template v-if="can('resource.rate')">
@@ -152,7 +250,7 @@ function barWidth(count) {
 
                 <div class="field">
                   <label for="comment">
-                    A note for other teachers
+                    A note for others
                     <span class="counter mono">{{ draft.comment.length }} / 300</span>
                   </label>
                   <textarea
@@ -175,7 +273,8 @@ function barWidth(count) {
             </template>
 
             <p v-else-if="!isAuthenticated" class="empty">
-              <RouterLink to="/login">Sign in</RouterLink> to rate this resource.
+              <RouterLink :to="{ name: 'login', query: { redirect: `/resource/${id}` } }">Sign in</RouterLink>
+              to rate this resource.
             </p>
           </section>
         </article>
@@ -201,6 +300,21 @@ function barWidth(count) {
                 <span class="mono breakdown__count">{{ score.breakdown[n - 1] }}</span>
               </li>
             </ul>
+          </div>
+
+          <div v-if="canModerate" class="panel moderation">
+            <button
+              class="btn danger"
+              type="button"
+              :disabled="removing"
+              @click="removeThis"
+            >
+              {{ removing ? 'Removing...' : confirmRemove ? 'Click again to remove for good' : 'Remove this resource' }}
+            </button>
+            <button v-if="confirmRemove && !removing" class="btn btn--quiet" type="button" @click="confirmRemove = false">
+              Cancel
+            </button>
+            <p v-if="modError" class="error mono" role="alert">{{ modError }}</p>
           </div>
         </aside>
       </div>
@@ -277,6 +391,62 @@ function barWidth(count) {
   list-style: none;
   padding: 0;
   margin: 1rem 0 0;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+  margin: 0 0 1.5rem;
+}
+
+.actions--hint {
+  color: var(--ink-soft);
+  font-size: 0.92rem;
+  display: block;
+}
+
+.actions__link {
+  color: var(--sky);
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.review__remove {
+  margin-top: 0.4rem;
+  padding: 0.2rem 0.55rem;
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  font-size: 0.75rem;
+  color: var(--ember);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--ember) 40%, transparent);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.review__remove:hover {
+  background: var(--warn-bg);
+}
+
+.moderation {
+  margin-top: 1rem;
+  padding: 1.1rem;
+  border-color: color-mix(in srgb, var(--ember) 35%, var(--line));
+}
+
+.moderation .btn {
+  margin: 0.25rem 0.4rem 0 0;
+}
+
+.danger {
+  background: var(--ember);
+  border-color: var(--ember);
+}
+
+.danger:hover {
+  background: #8f3622;
+  border-color: #8f3622;
 }
 
 .review {

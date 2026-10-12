@@ -5,18 +5,32 @@ import { useAuth } from '@/composables/useAuth'
 import { useLibrary } from '@/composables/useLibrary'
 import { useRatings } from '@/composables/useRatings'
 import { useTrips } from '@/composables/useTrips'
+import { useSaves } from '@/composables/useSaves'
 
-const { init, currentUser } = useAuth()
+const { init, currentUser, isAuthenticated } = useAuth()
 const { loadResources } = useLibrary()
-const { loadRatings } = useRatings()
-const { watchMine } = useTrips()
+const { loadRatings, stopRatings } = useRatings()
+const { watchMine: watchTrips } = useTrips()
+const { watchMine: watchSaves } = useSaves()
 
-// Saved trips follow whoever is signed in: start on sign in, clear on sign out.
-watch(() => currentUser.value?.id, (id) => watchMine(id))
+// Saved trips and saved resources follow whoever is signed in: start on sign
+// in, clear on sign out.
+watch(() => currentUser.value?.id, (id) => {
+  watchTrips(id)
+  watchSaves(id)
+})
+
+// Guests get titles only; signing in switches to full resources and ratings.
+function loadFor(signedIn) {
+  loadResources(signedIn ? 'full' : 'titles')
+  if (signedIn) loadRatings()
+  else stopRatings()
+}
 
 onMounted(async () => {
   await init()
-  await Promise.all([loadResources(), loadRatings()])
+  loadFor(isAuthenticated.value)
+  watch(isAuthenticated, loadFor)
 })
 </script>
 

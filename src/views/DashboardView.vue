@@ -1,6 +1,8 @@
 <script setup>
 import { computed, ref } from 'vue'
 import StarRating from '@/components/StarRating.vue'
+import ResourceCard from '@/components/ResourceCard.vue'
+import { useSaves } from '@/composables/useSaves'
 import { useAuth } from '@/composables/useAuth'
 import { useLibrary } from '@/composables/useLibrary'
 import { useRatings } from '@/composables/useRatings'
@@ -8,9 +10,38 @@ import { avatarTone, initials } from '@/services/display'
 import { useTrips } from '@/composables/useTrips'
 import { TRAVEL_MODES, formatDistance } from '@/services/geo'
 
-const { currentUser, role, can } = useAuth()
-const { contributionsBy, findById } = useLibrary()
-const { ratingsBy } = useRatings()
+const { currentUser, role, can, setTopics } = useAuth()
+const { contributionsBy, findById, resources } = useLibrary()
+const { ratingsBy, aggregate } = useRatings()
+const { mySaves, toggleSave, state: saveState } = useSaves()
+
+/* ------------------------------------------------------- email alerts -- */
+
+const allTopics = computed(() => [...new Set(resources.value.map((r) => r.topic))].sort())
+const alertTopics = computed(() => currentUser.value.topics || [])
+const alertStatus = ref('') // '', 'saving', 'saved', or an error message
+
+async function toggleAlert(topic) {
+  const next = alertTopics.value.includes(topic)
+    ? alertTopics.value.filter((t) => t !== topic)
+    : [...alertTopics.value, topic]
+  alertStatus.value = 'saving'
+  try {
+    await setTopics(next)
+    alertStatus.value = 'saved'
+  } catch (err) {
+    alertStatus.value = `Could not save: ${err.message}`
+  }
+}
+
+/** Learners get their own "My learning" screen; the copy changes with it. */
+const isLearner = computed(() => role.value?.id === 'learner')
+const isCoordinator = computed(() => can('admin.view'))
+const metricClass = computed(() => {
+  const n = ['resource.create', 'resource.save', 'resource.rate', 'trip.plan'].filter((p) => can(p)).length
+  return n === 2 ? 'metrics--two' : n === 3 ? 'metrics--three' : ''
+})
+const tripWord = computed(() => (isLearner.value ? 'visits' : 'trips'))
 
 const { myTrips, state: tripState, deleteTrip } = useTrips()
 const today = new Date().toISOString().slice(0, 10)
@@ -41,6 +72,51 @@ async function removeTrip(trip) {
 
 const mine = computed(() => contributionsBy(currentUser.value.id))
 
+/* Saved resources. A save can outlive its resource if a coordinator removed
+   it before the clean up reached this list, so those are skipped. */
+const saved = computed(() =>
+  mySaves.value
+    .map((s) => ({ ...s, resource: findById(s.resourceId) }))
+    .filter((s) => s.resource)
+)
+
+const unsaveError = ref('')
+async function unsave(item) {
+  unsaveError.value = ''
+  try {
+    await toggleSave(item.resourceId, currentUser.value.id)
+  } catch (err) {
+    unsaveError.value = `Could not remove: ${err.message}`
+  }
+}
+
+/**
+ * Recommendations for learners: activities on the topics they have saved or
+ * rated, that they have not already saved or rated, best rated first. With
+ * no history yet, it falls back to the best rated activities overall.
+ */
+const recommended = computed(() => {
+  const seen = new Set([
+    ...saved.value.map((s) => String(s.resourceId)),
+    ...myRatings.value.map((r) => String(r.resourceId))
+  ])
+  const liked = new Set([
+    ...saved.value.map((s) => s.resource.topic),
+    ...myRatings.value.filter((r) => r.score >= 3).map((r) => r.resource.topic)
+  ])
+  const pool = resources.value.filter((r) => !seen.has(String(r.id)))
+  const onTopic = liked.size ? pool.filter((r) => liked.has(r.topic)) : []
+  const ranked = (list) =>
+    [...list].sort((a, b) => aggregate(b.id).average - aggregate(a.id).average)
+  return [...ranked(onTopic), ...ranked(pool.filter((r) => !onTopic.includes(r)))].slice(0, 3)
+})
+
+const recommendNote = computed(() =>
+  saved.value.length || myRatings.value.length
+    ? 'Based on the topics you have saved and rated.'
+    : 'Our best rated activities. Save or rate a few and these will follow your interests.'
+)
+
 const myRatings = computed(() =>
   ratingsBy(currentUser.value.id)
     .map((r) => ({ ...r, resource: findById(r.resourceId) }))
@@ -58,29 +134,108 @@ const myRatings = computed(() =>
       >{{ initials(currentUser.name) }}</span>
       <div>
         <span class="badge badge--info">{{ role.label }}</span>
-        <h1>Welcome back, {{ currentUser.name }}</h1>
+        <h1>{{ isLearner ? 'My learning' : `Welcome back, ${currentUser.name}` }}</h1>
+        <p v-if="isLearner" class="greeting__intro">Welcome back, {{ currentUser.name }}.</p>
       </div>
     </header>
 
-    <div class="metrics metrics--three">
-      <div class="metric" style="--metric-accent: var(--moss)">
+    <div class="metrics" :class="metricClass">
+      <div v-if="can('resource.create')" class="metric" style="--metric-accent: var(--moss)">
         <span class="metric__value">{{ mine.length }}</span>
         <span class="metric__label">resources shared</span>
       </div>
-      <div class="metric" style="--metric-accent: var(--ember)">
+      <div v-if="can('resource.save')" class="metric" style="--metric-accent: var(--topic-energy)">
+        <span class="metric__value">{{ saved.length }}</span>
+        <span class="metric__label">saved for later</span>
+      </div>
+      <div v-if="can('resource.rate')" class="metric" style="--metric-accent: var(--ember)">
         <span class="metric__value">{{ myRatings.length }}</span>
         <span class="metric__label">resources rated</span>
       </div>
-      <div class="metric" style="--metric-accent: var(--sky)">
+      <div v-if="can('trip.plan')" class="metric" style="--metric-accent: var(--sky)">
         <span class="metric__value">{{ upcoming }}</span>
-        <span class="metric__label">upcoming trips</span>
+        <span class="metric__label">upcoming {{ tripWord }}</span>
       </div>
     </div>
 
+    <div v-if="isCoordinator" class="block">
+      <RouterLink to="/admin" class="btn admin-link">Open Admin</RouterLink>
+    </div>
+
+    <section v-if="can('topics.subscribe')" class="block" aria-labelledby="alerts-title">
+      <h2 id="alerts-title">Email alerts</h2>
+      <p class="block__note">
+        Pick the topics you care about. When a new activity is added on one of them, we email
+        {{ currentUser.email }}.
+      </p>
+      <fieldset class="alerts">
+        <legend class="visually-hidden">Topics to get email alerts for</legend>
+        <label
+          v-for="topic in allTopics"
+          :key="topic"
+          class="alert-chip"
+          :class="{ 'alert-chip--on': alertTopics.includes(topic) }"
+        >
+          <input
+            type="checkbox"
+            :checked="alertTopics.includes(topic)"
+            :disabled="alertStatus === 'saving'"
+            @change="toggleAlert(topic)"
+          />
+          {{ topic }}
+        </label>
+      </fieldset>
+      <p class="alerts__status mono" role="status">
+        <template v-if="alertStatus === 'saving'">Saving...</template>
+        <template v-else-if="alertStatus === 'saved'">
+          Saved. {{ alertTopics.length ? `Alerts on for ${alertTopics.join(', ')}.` : 'All alerts are off.' }}
+        </template>
+        <template v-else-if="alertStatus">{{ alertStatus }}</template>
+        <template v-else-if="alertTopics.length">Alerts on for {{ alertTopics.join(', ') }}.</template>
+        <template v-else>No alerts yet.</template>
+      </p>
+    </section>
+
+    <section v-if="can('resource.save')" class="block" aria-labelledby="saved-title">
+      <div class="block__head">
+        <h2 id="saved-title">Saved for later</h2>
+        <RouterLink to="/" class="block__link">Browse the library</RouterLink>
+      </div>
+      <p v-if="unsaveError" class="trip-error" role="alert">{{ unsaveError }}</p>
+      <p v-if="saveState.status === 'loading'" class="empty">Loading your saved list...</p>
+      <ul v-else-if="saved.length" class="list">
+        <li v-for="item in saved" :key="item.id" class="row">
+          <span class="row__main">
+            <RouterLink :to="`/resource/${item.resourceId}`" class="row__title">{{ item.resource.title }}</RouterLink>
+            <span class="row__meta mono">{{ item.resource.topic }} &middot; Year {{ item.resource.level }} &middot; {{ item.resource.minutes }} min</span>
+          </span>
+          <button
+            type="button"
+            class="btn btn--quiet row__btn"
+            :aria-label="`Remove ${item.resource.title} from saved`"
+            @click="unsave(item)"
+          >
+            Remove
+          </button>
+        </li>
+      </ul>
+      <p v-else class="empty">
+        Nothing saved yet. Open any activity and press "Save for later".
+      </p>
+    </section>
+
+    <section v-if="isLearner && recommended.length" class="block" aria-labelledby="rec-title">
+      <h2 id="rec-title">Recommended for you</h2>
+      <p class="block__note">{{ recommendNote }}</p>
+      <div class="rec-grid">
+        <ResourceCard v-for="item in recommended" :key="item.id" :resource="item" />
+      </div>
+    </section>
+
     <section v-if="can('trip.plan')" class="block" aria-labelledby="trips-title">
       <div class="block__head">
-        <h2 id="trips-title">My planned trips</h2>
-        <RouterLink to="/venues" class="block__link">Plan a new trip</RouterLink>
+        <h2 id="trips-title">My planned {{ tripWord }}</h2>
+        <RouterLink to="/venues" class="block__link">Plan a new {{ isLearner ? 'visit' : 'trip' }}</RouterLink>
       </div>
       <p v-if="tripError" class="trip-error" role="alert">{{ tripError }}</p>
       <p v-if="tripState.mineStatus === 'loading'" class="empty">Loading your trips...</p>
@@ -123,7 +278,7 @@ const myRatings = computed(() =>
       </p>
     </section>
 
-    <section class="block">
+    <section v-if="can('resource.create')" class="block">
       <h2>What you have shared</h2>
       <ul v-if="mine.length" class="list">
         <li v-for="item in mine" :key="item.id" class="row">
@@ -134,7 +289,7 @@ const myRatings = computed(() =>
       <p v-else class="empty">Nothing yet.</p>
     </section>
 
-    <section class="block">
+    <section v-if="can('resource.rate')" class="block">
       <h2>What you have rated</h2>
       <ul v-if="myRatings.length" class="list">
         <li v-for="item in myRatings" :key="item.id" class="row">
@@ -177,6 +332,37 @@ const myRatings = computed(() =>
 .row__title:hover { color: var(--sky); }
 .row__meta { font-size: 0.65rem; color: var(--ink-faint); }
 .empty { color: var(--ink-faint); font-style: italic; }
+.greeting__intro { margin: 0; color: var(--ink-soft); }
+.block__note { color: var(--ink-soft); font-size: 0.92rem; margin: 0.2rem 0 0.9rem; }
+.row__main { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
+.row__btn { padding: 0.35rem 0.75rem; font-size: 0.8rem; }
+.alerts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.alert-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--card);
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.alert-chip input { width: auto; margin: 0; accent-color: var(--sky); }
+.alert-chip--on { border-color: var(--sky); background: color-mix(in srgb, var(--sky) 9%, white); color: var(--sky); font-weight: 700; }
+.alert-chip:focus-within { outline: 2px solid var(--sky); outline-offset: 2px; }
+.alerts__status { margin: 0.7rem 0 0; font-size: 0.66rem; color: var(--ink-faint); text-transform: none; letter-spacing: 0.02em; }
+.rec-grid { display: grid; gap: 1rem; grid-template-columns: 1fr; }
+.admin-link { text-decoration: none; }
+@media (min-width: 768px) { .rec-grid { grid-template-columns: repeat(3, 1fr); } }
 .block__head {
   display: flex;
   align-items: baseline;

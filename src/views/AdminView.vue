@@ -1,5 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { collection, onSnapshot } from 'firebase/firestore'
+import { COLLECTIONS, db } from '@/services/firebase'
 import DataTable from '@/components/DataTable.vue'
 import ExportButtons from '@/components/ExportButtons.vue'
 import BarChart from '@/components/BarChart.vue'
@@ -12,7 +14,7 @@ import { useTrips } from '@/composables/useTrips'
 import { TRAVEL_MODES } from '@/services/geo'
 
 const { resources, state: libraryState, removeResource } = useLibrary()
-const { all: ratings, aggregate, summary } = useRatings()
+const { all: ratings, aggregate, summary, removeRating } = useRatings()
 const { currentUser, allUsers, can, setRole } = useAuth()
 
 const TABS = [
@@ -20,7 +22,8 @@ const TABS = [
   { id: 'resources', label: 'Resources' },
   { id: 'ratings', label: 'Ratings' },
   { id: 'accounts', label: 'Accounts' },
-  { id: 'trips', label: 'Trips' }
+  { id: 'trips', label: 'Trips' },
+  { id: 'emails', label: 'Emails' }
 ]
 
 const tab = ref('overview')
@@ -30,6 +33,42 @@ const roles = Object.values(ROLES)
 
 const { allTrips, watchAll } = useTrips()
 onMounted(() => { if (can('trips.view')) watchAll() })
+
+/* Topic alert emails sent by the notifySubscribers Cloud Function. */
+const emailLog = ref([])
+let stopEmailLog = null
+onMounted(() => {
+  if (!can('admin.view')) return
+  stopEmailLog = onSnapshot(collection(db, COLLECTIONS.emailLog), (snapshot) => {
+    emailLog.value = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }))
+  })
+})
+onBeforeUnmount(() => stopEmailLog?.())
+
+const STATUS_LABEL = { sent: 'Sent', partial: 'Some failed', failed: 'Failed', 'no-subscribers': 'No subscribers' }
+const emailRows = computed(() =>
+  emailLog.value.map((e) => ({
+    id: e.id,
+    createdAt: e.createdAt,
+    title: e.title,
+    topic: e.topic,
+    recipients: e.recipients ?? 0,
+    sent: e.sent ?? 0,
+    failed: e.failed ?? 0,
+    status: STATUS_LABEL[e.status] || e.status,
+    error: e.error || ''
+  }))
+)
+const emailColumns = [
+  { key: 'createdAt', label: 'When', type: 'date', width: '14%', format: (v) => formatDate(v) },
+  { key: 'title', label: 'New resource', width: '22%' },
+  { key: 'topic', label: 'Topic', width: '12%' },
+  { key: 'recipients', label: 'Subscribers', type: 'number', width: '10%' },
+  { key: 'sent', label: 'Sent', type: 'number', width: '8%' },
+  { key: 'failed', label: 'Failed', type: 'number', width: '8%' },
+  { key: 'status', label: 'Status', width: '12%' },
+  { key: 'error', label: 'Reason', width: '20%' }
+]
 
 // ---------------------------------------------------------------- headline --
 
@@ -225,13 +264,20 @@ const tripColumns = [
 ]
 
 const resourceColumns = [
-  { key: 'title', label: 'Title', width: '26%' },
-  { key: 'topic', label: 'Topic', width: '14%' },
-  { key: 'level', label: 'Year', type: 'number', width: '7%' },
-  { key: 'minutes', label: 'Minutes', type: 'number', width: '9%' },
-  { key: 'contributor', label: 'Contributor', width: '16%' },
+  { key: 'title', label: 'Title', width: '24%' },
+  { key: 'topic', label: 'Topic', width: '13%' },
+  { key: 'level', label: 'Year', type: 'number', width: '6%' },
+  { key: 'minutes', label: 'Minutes', type: 'number', width: '8%' },
+  { key: 'contributor', label: 'Contributor', width: '15%' },
   { key: 'rating', label: 'Rating', type: 'number', width: '14%' },
-  { key: 'createdAt', label: 'Added', type: 'date', width: '14%', format: (v) => formatDate(v) }
+  { key: 'createdAt', label: 'Added', type: 'date', width: '10%', format: (v) => formatDate(v) }
+]
+
+// The on screen table adds a Delete column at the end. Exports keep using
+// resourceColumns, so CSV and PDF files do not get an empty Actions column.
+const resourceTableColumns = [
+  ...resourceColumns,
+  { key: 'actions', label: 'Actions', sortable: false, searchable: false, width: '10%' }
 ]
 
 const ratingColumns = [
@@ -253,6 +299,20 @@ const accountColumns = [
 
 // ----------------------------------------------------------------- actions --
 
+const confirmingRating = ref(null)
+
+/** Moderation: take down a single rating that breaks the guidelines. */
+async function removeOneRating(row) {
+  if (!can('ratings.moderate')) return
+  try {
+    await removeRating(row.id)
+    notice.value = { tone: 'ok', text: `Removed ${row.userName}'s rating of "${row.resource}".` }
+  } catch (error) {
+    notice.value = { tone: 'bad', text: error.message || 'That rating could not be removed.' }
+  }
+  confirmingRating.value = null
+}
+
 async function changeRole(row, event) {
   const next = event.target.value
   const ok = await setRole(row.id, next)
@@ -265,10 +325,13 @@ async function changeRole(row, event) {
 async function remove(row) {
   if (!can('resource.manage')) return
   try {
-    await removeResource(row.id)
-    notice.value = { tone: 'ok', text: `Removed "${row.title}" from the library.` }
+    const cleared = await removeResource(row.id)
+    notice.value = {
+      tone: 'ok',
+      text: `Deleted "${row.title}" from the library${cleared.ratings ? `, with its ${cleared.ratings} ${cleared.ratings === 1 ? 'rating' : 'ratings'}` : ''}.`
+    }
   } catch (error) {
-    notice.value = { tone: 'bad', text: error.message || 'That resource could not be removed.' }
+    notice.value = { tone: 'bad', text: error.message || 'That resource could not be deleted.' }
   }
   confirming.value = null
 }
@@ -426,7 +489,7 @@ async function remove(row) {
         aria-labelledby="tab-resources"
       >
         <DataTable
-          :columns="resourceColumns"
+          :columns="resourceTableColumns"
           :rows="resourceRows"
           caption="All resources"
           :empty-message="
@@ -447,22 +510,33 @@ async function remove(row) {
 
           <template #cell-title="{ row }">
             <RouterLink :to="`/resource/${row.id}`" class="row-link">{{ row.title }}</RouterLink>
-            <button
-              v-if="confirming === row.id"
-              class="inline-btn inline-btn--go"
-              type="button"
-              @click="remove(row)"
-            >
-              Confirm remove
-            </button>
-            <button
-              v-else
-              class="inline-btn"
-              type="button"
-              @click="confirming = row.id"
-            >
-              Remove
-            </button>
+          </template>
+
+          <template #cell-actions="{ row }">
+            <span class="row-actions">
+              <template v-if="confirming === row.id">
+                <button
+                  class="inline-btn inline-btn--go"
+                  type="button"
+                  :aria-label="`Confirm delete of ${row.title}`"
+                  @click="remove(row)"
+                >
+                  Confirm
+                </button>
+                <button class="inline-btn inline-btn--plain" type="button" @click="confirming = null">
+                  Cancel
+                </button>
+              </template>
+              <button
+                v-else
+                class="inline-btn"
+                type="button"
+                :aria-label="`Delete ${row.title}`"
+                @click="confirming = row.id"
+              >
+                Delete
+              </button>
+            </span>
           </template>
 
           <template #cell-topic="{ value }">
@@ -512,9 +586,26 @@ async function remove(row) {
             </RouterLink>
           </template>
 
-          <template #cell-comment="{ value }">
+          <template #cell-comment="{ row, value }">
             <span v-if="value" class="comment">{{ value }}</span>
             <span v-else class="mono score__text">No comment</span>
+            <button
+              v-if="confirmingRating === row.id"
+              class="inline-btn inline-btn--go"
+              type="button"
+              @click="removeOneRating(row)"
+            >
+              Confirm remove
+            </button>
+            <button
+              v-else
+              class="inline-btn"
+              type="button"
+              :aria-label="`Remove the rating by ${row.userName}`"
+              @click="confirmingRating = row.id"
+            >
+              Remove
+            </button>
           </template>
         </DataTable>
       </div>
@@ -567,6 +658,31 @@ async function remove(row) {
                 {{ option.label }}
               </option>
             </select>
+          </template>
+        </DataTable>
+      </div>
+
+      <!-- -------------------------------------------------------- emails -- -->
+      <div
+        v-show="tab === 'emails'"
+        id="panel-emails"
+        role="tabpanel"
+        aria-labelledby="tab-emails"
+      >
+        <DataTable
+          :columns="emailColumns"
+          :rows="emailRows"
+          caption="Topic alert emails"
+          empty-message="No alert emails yet. They go out when a resource is added on a topic someone follows."
+        >
+          <template #actions="{ rows }">
+            <ExportButtons
+              :rows="rows"
+              :columns="emailColumns"
+              name="climate-classroom-emails"
+              title="Climate Classroom alert emails"
+              subtitle="Exported from the admin dashboard"
+            />
           </template>
         </DataTable>
       </div>
@@ -831,21 +947,26 @@ async function remove(row) {
 .row-link:hover { color: var(--sky); }
 
 .inline-btn {
-  display: block;
-  margin-top: 0.25rem;
-  border: 0;
-  background: none;
-  padding: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.6rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-faint);
+  display: inline-block;
+  margin-top: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--ember) 45%, transparent);
+  border-radius: var(--radius);
+  background: var(--card);
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ember);
   cursor: pointer;
 }
 
-.inline-btn:hover { color: var(--ember); }
-.inline-btn--go { color: var(--ember); font-weight: 700; }
+.inline-btn:hover { background: var(--warn-bg); }
+.row-actions { display: inline-flex; gap: 0.35rem; flex-wrap: wrap; }
+.row-actions .inline-btn { margin-top: 0; }
+.inline-btn--plain { color: var(--ink-soft); border-color: var(--line-strong); }
+.inline-btn--plain:hover { background: var(--paper); }
+.inline-btn--go { background: var(--ember); color: #fff; border-color: var(--ember); }
+.inline-btn--go:hover { background: #8f3622; }
 
 .score { display: inline-flex; align-items: center; gap: 0.35rem; }
 .score__text { font-size: 0.65rem; color: var(--ink-faint); }

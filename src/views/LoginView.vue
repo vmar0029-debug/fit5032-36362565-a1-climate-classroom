@@ -36,6 +36,10 @@ function clearServerError() {
   serverError.message = ''
 }
 
+/** Arrived from an alert email link, or by opening a resource as a guest. */
+const fromEmail = computed(() => String(route.query.redirect || '').startsWith('/r/'))
+const toResource = computed(() => String(route.query.redirect || '').startsWith('/resource/'))
+
 /** Sends the visitor wherever the guard intercepted them, or to the dashboard. */
 function proceed() {
   router.push(route.query.redirect || '/dashboard')
@@ -104,6 +108,8 @@ async function forgot() {
 <template>
   <div class="page shell narrow">
     <h1>Sign in</h1>
+    <p v-if="fromEmail" class="from-email">Sign in to open the resource from your email.</p>
+    <p v-else-if="toResource" class="from-email">Sign in or create a free account to view this resource.</p>
 
     <div class="panel">
       <button
@@ -174,7 +180,10 @@ async function forgot() {
       </form>
     </div>
 
-    <p class="alt">No account yet? <RouterLink to="/register">Create one</RouterLink>.</p>
+    <p class="alt">
+      No account yet?
+      <RouterLink :to="{ name: 'register', query: route.query.redirect ? { redirect: route.query.redirect } : {} }">Create one</RouterLink>.
+    </p>
   </div>
 </template>
 
@@ -263,4 +272,12 @@ async function forgot() {
 }
 
 .alt { margin-top: 1.25rem; color: var(--ink-soft); }
+.from-email {
+  margin: -0.25rem 0 1.25rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--sky) 9%, white);
+  border: 1px solid color-mix(in srgb, var(--sky) 35%, transparent);
+  color: var(--sky);
+}
 </style>
