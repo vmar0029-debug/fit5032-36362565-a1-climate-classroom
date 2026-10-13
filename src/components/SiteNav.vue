@@ -22,9 +22,12 @@ const links = computed(() => {
   return list
 })
 
-function signOut() {
-  logout()
-  router.push('/')
+// Wait for sign out to finish, then go to the guest home page. Pushing '/'
+// did nothing when already on the library, so guests saw locked cards.
+async function signOut() {
+  open.value = false
+  await logout()
+  router.replace({ name: 'welcome' })
 }
 </script>
 

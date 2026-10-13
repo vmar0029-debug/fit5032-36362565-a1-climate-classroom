@@ -106,6 +106,10 @@ function drawMarkers() {
       marker = new mapboxgl.Marker({ element: markerElement(venue), anchor: 'bottom' })
         .setLngLat([venue.lng, venue.lat])
         .addTo(map.value)
+      // Mapbox adds role="img" to every marker element. Ours is a real
+      // <button> (it toggles aria-pressed), so that role would hide it from
+      // screen readers as a control (WCAG 4.1.2).
+      marker.getElement().removeAttribute('role')
       markers.set(venue.id, marker)
     }
     const node = marker.getElement()

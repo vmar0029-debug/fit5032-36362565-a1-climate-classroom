@@ -63,7 +63,12 @@ service cloud.firestore {
                     && request.resource.data.level <= 12
                     && request.resource.data.minutes is int
                     && request.resource.data.minutes >= 5
-                    && request.resource.data.minutes <= 240;
+                    && request.resource.data.minutes <= 240
+                    // Optional discussion questions (from the Gemini helper,
+                    // reviewed by the educator): at most three.
+                    && (!('questions' in request.resource.data)
+                        || (request.resource.data.questions is list
+                            && request.resource.data.questions.size() <= 3));
       allow update: if isCoordinator()
                     || (signedIn() && resource.data.contributorId == request.auth.uid);
       allow delete: if isCoordinator();
@@ -130,6 +135,9 @@ service cloud.firestore {
 
     // Log of alert emails, written only by Cloud Functions (the Admin SDK
     // bypasses rules). Coordinators can read it; nobody writes from a browser.
+    // quotas (daily limits for the PDF email and Gemini functions) has no
+    // rule on purpose: only the Cloud Functions, through the Admin SDK, use it.
+
     match /emailLog/{logId} {
       allow read: if isCoordinator();
       allow write: if false;

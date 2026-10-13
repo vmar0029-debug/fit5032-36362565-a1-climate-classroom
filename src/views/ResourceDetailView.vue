@@ -1,20 +1,37 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import StarRating from '@/components/StarRating.vue'
 import { useLibrary } from '@/composables/useLibrary'
 import { useRatings } from '@/composables/useRatings'
 import { useAuth } from '@/composables/useAuth'
 import { useSaves } from '@/composables/useSaves'
 import { formatDate, toMillis } from '@/services/display'
+import { emailResourcePdf } from '@/services/cloud'
 
 const props = defineProps({ id: { type: String, required: true } })
 
 const router = useRouter()
+const route = useRoute()
 const { state, findById, removeResource } = useLibrary()
 const { aggregate, forResource, ratingBy, rate, removeRating } = useRatings()
 const { currentUser, isAuthenticated, can } = useAuth()
 const { isSaved, toggleSave } = useSaves()
+
+/* ------------------------------------------------- email me a PDF (D.2) -- */
+// A Cloud Function builds a one page PDF of this resource and emails it,
+// as an attachment, to the signed in person's own address.
+const pdfMail = ref({ busy: false, ok: '', error: '' })
+
+async function onEmailPdf() {
+  pdfMail.value = { busy: true, ok: '', error: '' }
+  try {
+    const out = await emailResourcePdf(props.id)
+    pdfMail.value = { busy: false, error: '', ok: `Sent. Check ${currentUser.value?.email || 'your inbox'} for ${out.filename || 'the PDF'}.` }
+  } catch (err) {
+    pdfMail.value = { busy: false, ok: '', error: err.message }
+  }
+}
 
 /* ------------------------------------------------------ save for later -- */
 
@@ -96,17 +113,39 @@ const draft = ref({ score: 0, comment: '' })
 const touched = ref(false)
 const saved = ref(false)
 
-// Pre-fill the form when the visitor has already rated this resource, so the
-// action reads as editing rather than adding a second rating.
+/**
+ * Once someone has rated, the form is replaced by a short summary of their
+ * rating. It only comes back when they choose Edit. The dashboard's Edit link
+ * arrives with ?edit=1 and opens it straight away.
+ */
+const editing = ref(false)
+const showForm = computed(() => !myRating.value || editing.value)
+
+function fillDraft(value) {
+  draft.value = value
+    ? { score: value.score, comment: value.comment }
+    : { score: 0, comment: '' }
+}
+
+watch(myRating, (value) => fillDraft(value), { immediate: true })
+
 watch(
-  myRating,
-  (value) => {
-    draft.value = value
-      ? { score: value.score, comment: value.comment }
-      : { score: 0, comment: '' }
+  () => [route.query.edit, myRating.value?.id],
+  ([wantEdit, ratingId]) => {
+    if (wantEdit && ratingId && !editing.value) {
+      editing.value = true
+      // Runs after setup has finished, so everything editMine uses exists.
+      nextTick(editMine)
+    }
   },
   { immediate: true }
 )
+
+function cancelEdit() {
+  editing.value = false
+  touched.value = false
+  fillDraft(myRating.value)
+}
 
 const scoreError = computed(() =>
   draft.value.score < 1 ? 'Choose a rating from one to five stars.' : ''
@@ -124,21 +163,71 @@ const canSubmit = computed(() => !scoreError.value && !commentError.value)
 
 const saving = ref(false)
 
+const rateMessage = ref('') // shown after saving or deleting
+const rateError = ref('')
+
 async function submit() {
   touched.value = true
   saved.value = false
+  rateMessage.value = ''
+  rateError.value = ''
   if (!canSubmit.value) return
 
   saving.value = true
-  await rate({
-    resourceId: props.id,
-    userId: currentUser.value.id,
-    userName: currentUser.value.name,
-    score: draft.value.score,
-    comment: draft.value.comment
-  })
-  saving.value = false
-  saved.value = true
+  const wasEdit = Boolean(myRating.value)
+  try {
+    await rate({
+      resourceId: props.id,
+      userId: currentUser.value.id,
+      userName: currentUser.value.name,
+      score: draft.value.score,
+      comment: draft.value.comment,
+      existing: myRating.value
+    })
+    saved.value = true
+    editing.value = false
+    touched.value = false
+    rateMessage.value = wasEdit
+      ? 'Your rating has been updated.'
+      : 'Thanks, your rating has been posted.'
+  } catch (err) {
+    rateError.value = `Could not save your rating: ${err.message}`
+  } finally {
+    saving.value = false
+  }
+}
+
+/* People can edit and delete their own rating. */
+const confirmDeleteMine = ref(false)
+
+function editMine() {
+  editing.value = true
+  rateMessage.value = ''
+  fillDraft(myRating.value)
+  // Wait for the form to render before moving to it.
+  setTimeout(() => {
+    document.getElementById('rate-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    document.getElementById('comment')?.focus({ preventScroll: true })
+  }, 60)
+}
+
+async function deleteMine() {
+  if (!myRating.value) return
+  if (!confirmDeleteMine.value) {
+    confirmDeleteMine.value = true
+    return
+  }
+  confirmDeleteMine.value = false
+  rateError.value = ''
+  try {
+    await removeRating(myRating.value.id)
+    editing.value = false
+    touched.value = false
+    saved.value = false
+    rateMessage.value = 'Your rating has been deleted.'
+  } catch (err) {
+    rateError.value = `Could not delete your rating: ${err.message}`
+  }
 }
 
 
@@ -183,21 +272,40 @@ function barWidth(count) {
             </div>
           </dl>
 
-          <div v-if="can('resource.save')" class="actions">
+          <section v-if="resource.questions && resource.questions.length" class="questions">
+            <h2>Discussion questions</h2>
+            <ol>
+              <li v-for="(q, i) in resource.questions" :key="i">{{ q }}</li>
+            </ol>
+          </section>
+
+          <div v-if="isAuthenticated" class="actions">
+            <template v-if="can('resource.save')">
+              <button
+                class="btn"
+                :class="{ 'btn--quiet': savedHere }"
+                type="button"
+                :aria-pressed="savedHere"
+                :disabled="saveBusy"
+                @click="onToggleSave"
+              >
+                {{ savedHere ? 'Saved for later ✓' : 'Save for later' }}
+              </button>
+              <RouterLink v-if="savedHere" to="/dashboard" class="actions__link">See my saved list</RouterLink>
+            </template>
             <button
-              class="btn"
-              :class="{ 'btn--quiet': savedHere }"
+              class="btn btn--quiet btn--outline"
               type="button"
-              :aria-pressed="savedHere"
-              :disabled="saveBusy"
-              @click="onToggleSave"
+              :disabled="pdfMail.busy"
+              @click="onEmailPdf"
             >
-              {{ savedHere ? 'Saved for later ✓' : 'Save for later' }}
+              {{ pdfMail.busy ? 'Sending...' : 'Email me this as a PDF' }}
             </button>
-            <RouterLink v-if="savedHere" to="/dashboard" class="actions__link">See my saved list</RouterLink>
-            <p v-if="saveError" class="error mono" role="alert">{{ saveError }}</p>
+            <p v-if="saveError" class="error mono actions__msg" role="alert">{{ saveError }}</p>
+            <p v-if="pdfMail.error" class="error mono actions__msg" role="alert">{{ pdfMail.error }}</p>
+            <p v-if="pdfMail.ok" class="ok-msg actions__msg" role="status">{{ pdfMail.ok }}</p>
           </div>
-          <p v-else-if="!isAuthenticated" class="actions actions--hint">
+          <p v-else class="actions actions--hint">
             <RouterLink :to="{ name: 'login', query: { redirect: `/resource/${id}` } }">Sign in</RouterLink>
             to save this activity for later.
           </p>
@@ -206,13 +314,34 @@ function barWidth(count) {
             <h2>What people said about it</h2>
 
             <ul v-if="reviews.length" class="reviews">
-              <li v-for="review in reviews" :key="review.id" class="review">
+              <li
+                v-for="review in reviews"
+                :key="review.id"
+                class="review"
+                :class="{ 'review--mine': myRating && review.id === myRating.id }"
+              >
                 <div class="review__head">
-                  <strong>{{ review.userName }}</strong>
+                  <strong>
+                    {{ review.userName }}
+                    <span v-if="myRating && review.id === myRating.id" class="badge badge--info review__you">You</span>
+                  </strong>
                   <StarRating :model-value="review.score" readonly size="small" />
                 </div>
                 <p v-if="review.comment" class="review__body">{{ review.comment }}</p>
-                <p class="review__date mono">{{ formatDate(review.createdAt) }}</p>
+                <p class="review__date mono">
+                  {{ formatDate(review.createdAt) }}<template v-if="review.editedAt"> &middot; edited</template>
+                </p>
+                <div v-if="myRating && review.id === myRating.id" class="review__own">
+                  <button type="button" class="review__action" @click="editMine">Edit</button>
+                  <button
+                    type="button"
+                    class="review__action review__action--danger"
+                    :aria-label="confirmDeleteMine ? 'Confirm deleting your rating' : 'Delete your rating'"
+                    @click="deleteMine"
+                  >
+                    {{ confirmDeleteMine ? 'Click again to delete' : 'Delete' }}
+                  </button>
+                </div>
                 <button
                   v-if="canModerate"
                   type="button"
@@ -229,14 +358,37 @@ function barWidth(count) {
           </section>
 
           <section v-if="!can('ratings.moderate') && !isOwn" class="block panel">
-            <h2>{{ myRating ? 'Update your rating' : 'Rate this resource' }}</h2>
+            <h2>{{ !myRating ? 'Rate this resource' : editing ? 'Update your rating' : 'Your rating' }}</h2>
 
             <template v-if="can('resource.rate')">
-              <p v-if="saved" class="banner">
-                Saved. Your rating is counted in the average above.
-              </p>
+              <p v-if="rateMessage" class="banner" role="status">{{ rateMessage }}</p>
+              <p v-if="rateError" class="error" role="alert">{{ rateError }}</p>
 
-              <form novalidate @submit.prevent="submit">
+              <div v-if="!showForm" class="my-rating">
+                <div class="my-rating__score">
+                  <StarRating :model-value="myRating.score" readonly label="Your rating" />
+                  <span class="mono my-rating__date">
+                    {{ formatDate(myRating.createdAt) }}<template v-if="myRating.editedAt"> &middot; edited</template>
+                  </span>
+                </div>
+                <p v-if="myRating.comment" class="my-rating__comment">{{ myRating.comment }}</p>
+                <div class="rate-actions">
+                  <button type="button" class="btn" @click="editMine">Edit my rating</button>
+                  <button type="button" class="btn btn--quiet rate-delete" @click="deleteMine">
+                    {{ confirmDeleteMine ? 'Click again to delete' : 'Delete my rating' }}
+                  </button>
+                  <button
+                    v-if="confirmDeleteMine"
+                    type="button"
+                    class="btn btn--quiet"
+                    @click="confirmDeleteMine = false"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+
+              <form v-else id="rate-form" novalidate @submit.prevent="submit">
                 <div class="field">
                   <label id="rating-label">How well did it work?</label>
                   <StarRating
@@ -266,9 +418,14 @@ function barWidth(count) {
                   </p>
                 </div>
 
-                <button class="btn" type="submit" :disabled="saving">
-                  {{ saving ? 'Saving...' : myRating ? 'Update rating' : 'Post rating' }}
-                </button>
+                <div class="rate-actions">
+                  <button class="btn" type="submit" :disabled="saving">
+                    {{ saving ? 'Saving...' : myRating ? 'Update rating' : 'Post rating' }}
+                  </button>
+                  <button v-if="editing" type="button" class="btn btn--quiet" @click="cancelEdit">
+                    Cancel
+                  </button>
+                </div>
               </form>
             </template>
 
@@ -407,10 +564,114 @@ function barWidth(count) {
   display: block;
 }
 
+.actions__msg {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.ok-msg {
+  color: var(--moss);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.btn--outline {
+  border: 1px solid var(--line);
+}
+
+.questions {
+  margin: 0 0 1.5rem;
+  border-left: 3px solid var(--sky);
+  padding: 0.25rem 0 0.25rem 1rem;
+}
+
+.questions h2 {
+  font-size: 1.05rem;
+  margin: 0 0 0.5rem;
+}
+
+.questions ol {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.questions li {
+  margin: 0.3rem 0;
+}
+
 .actions__link {
   color: var(--sky);
   font-weight: 700;
   font-size: 0.9rem;
+}
+
+.review--mine {
+  background: color-mix(in srgb, var(--sky) 5%, transparent);
+  border-radius: var(--radius);
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+}
+
+.review__you {
+  margin-left: 0.4rem;
+  vertical-align: middle;
+}
+
+.review__own {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.review__action {
+  padding: 0.25rem 0.7rem;
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--sky);
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.review__action:hover {
+  border-color: var(--sky);
+}
+
+.review__action--danger {
+  color: var(--ember);
+}
+
+.review__action--danger:hover {
+  border-color: var(--ember);
+}
+
+.my-rating__score {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.my-rating__date {
+  font-size: 0.62rem;
+  color: var(--ink-faint);
+}
+
+.my-rating__comment {
+  margin: 0.6rem 0 1rem;
+  color: var(--ink-soft);
+}
+
+.rate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.rate-delete {
+  color: var(--ember);
 }
 
 .review__remove {

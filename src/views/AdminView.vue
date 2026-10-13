@@ -12,6 +12,7 @@ import { useAuth, ROLES } from '@/composables/useAuth'
 import { avatarTone, formatDate, initials, topicColour } from '@/services/display'
 import { useTrips } from '@/composables/useTrips'
 import { TRAVEL_MODES } from '@/services/geo'
+import { emailResourcePdf } from '@/services/cloud'
 
 const { resources, state: libraryState, removeResource } = useLibrary()
 const { all: ratings, aggregate, summary, removeRating } = useRatings()
@@ -27,6 +28,26 @@ const TABS = [
 ]
 
 const tab = ref('overview')
+
+/**
+ * Keyboard support for the tabs, following the WAI-ARIA tabs pattern: only
+ * the active tab is in the Tab order, and the arrow keys, Home and End move
+ * between tabs (WCAG 2.1.1).
+ */
+function onTabKey(event) {
+  const ids = TABS.map((t) => t.id)
+  const at = ids.indexOf(tab.value)
+  const next = {
+    ArrowRight: (at + 1) % ids.length,
+    ArrowLeft: (at - 1 + ids.length) % ids.length,
+    Home: 0,
+    End: ids.length - 1
+  }[event.key]
+  if (next === undefined) return
+  event.preventDefault()
+  tab.value = ids[next]
+  document.getElementById(`tab-${ids[next]}`)?.focus()
+}
 const notice = ref(null)
 const confirming = ref(null)
 const roles = Object.values(ROLES)
@@ -46,10 +67,13 @@ onMounted(() => {
 onBeforeUnmount(() => stopEmailLog?.())
 
 const STATUS_LABEL = { sent: 'Sent', partial: 'Some failed', failed: 'Failed', 'no-subscribers': 'No subscribers' }
+const TYPE_LABEL = { 'topic-alert': 'Topic alert', 'resource-pdf': 'PDF attachment' }
 const emailRows = computed(() =>
   emailLog.value.map((e) => ({
     id: e.id,
     createdAt: e.createdAt,
+    type: TYPE_LABEL[e.type] || e.type || 'Email',
+    sentBy: e.type === 'resource-pdf' ? `${e.sentBy || 'Someone'}${e.self ? ' (to self)' : ''}` : 'Automatic',
     title: e.title,
     topic: e.topic,
     recipients: e.recipients ?? 0,
@@ -60,14 +84,16 @@ const emailRows = computed(() =>
   }))
 )
 const emailColumns = [
-  { key: 'createdAt', label: 'When', type: 'date', width: '14%', format: (v) => formatDate(v) },
-  { key: 'title', label: 'New resource', width: '22%' },
-  { key: 'topic', label: 'Topic', width: '12%' },
-  { key: 'recipients', label: 'Subscribers', type: 'number', width: '10%' },
-  { key: 'sent', label: 'Sent', type: 'number', width: '8%' },
-  { key: 'failed', label: 'Failed', type: 'number', width: '8%' },
-  { key: 'status', label: 'Status', width: '12%' },
-  { key: 'error', label: 'Reason', width: '20%' }
+  { key: 'createdAt', label: 'When', type: 'date', width: '12%', format: (v) => formatDate(v) },
+  { key: 'type', label: 'Type', width: '11%' },
+  { key: 'title', label: 'Resource', width: '19%' },
+  { key: 'topic', label: 'Topic', width: '10%' },
+  { key: 'sentBy', label: 'Sent by', width: '12%' },
+  { key: 'recipients', label: 'To', type: 'number', width: '6%' },
+  { key: 'sent', label: 'Sent', type: 'number', width: '6%' },
+  { key: 'failed', label: 'Failed', type: 'number', width: '6%' },
+  { key: 'status', label: 'Status', width: '9%' },
+  { key: 'error', label: 'Reason', width: '9%' }
 ]
 
 // ---------------------------------------------------------------- headline --
@@ -297,6 +323,72 @@ const accountColumns = [
   { key: 'createdAt', label: 'Joined', type: 'date', width: '16%', format: (v) => formatDate(v) }
 ]
 
+// ----------------------------------------------- email a PDF (BR D.2) --
+// A coordinator can send any resource, as a PDF attachment, to an account
+// holder or to any other address (for example a school that has no account).
+
+const mailDialog = ref(null)
+const mail = ref({ row: null, pick: '', email: '', name: '', note: '', busy: false, error: '' })
+const NOTE_MAX = 500
+
+/** Accounts first, sorted by name, so a coordinator can pick a person. */
+const mailOptions = computed(() =>
+  allUsers.value
+    .filter((u) => u.email)
+    .map((u) => ({ id: u.id, label: `${u.name} (${u.email})`, email: u.email, name: u.name }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+)
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const mailTarget = computed(() => {
+  if (mail.value.pick === 'other') return { email: mail.value.email.trim(), name: mail.value.name.trim() }
+  return mailOptions.value.find((o) => o.id === mail.value.pick) || null
+})
+const mailProblem = computed(() => {
+  if (!mail.value.pick) return 'Choose who to send it to.'
+  if (!mailTarget.value || !EMAIL_PATTERN.test(mailTarget.value.email)) return 'Enter a valid email address.'
+  if (mail.value.note.length > NOTE_MAX) return `Keep the note under ${NOTE_MAX} characters.`
+  return ''
+})
+const mailTried = ref(false)
+
+let mailOpener = null
+function openMail(row) {
+  mailOpener = document.activeElement
+  mail.value = { row, pick: '', email: '', name: '', note: '', busy: false, error: '' }
+  mailTried.value = false
+  mailDialog.value?.showModal()
+}
+
+function closeMail() {
+  mailDialog.value?.close()
+}
+
+/** Focus goes back to the button that opened the dialog (WCAG 2.4.3). */
+function onMailClosed() {
+  mailOpener?.focus?.()
+  mailOpener = null
+}
+
+async function sendMail() {
+  mailTried.value = true
+  if (mailProblem.value) return
+  mail.value.busy = true
+  mail.value.error = ''
+  try {
+    const out = await emailResourcePdf(mail.value.row.id, {
+      to: { email: mailTarget.value.email, name: mailTarget.value.name },
+      note: mail.value.note.trim()
+    })
+    notice.value = { tone: 'ok', text: `Sent "${mail.value.row.title}" as ${out.filename || 'a PDF'} to ${out.to === 'you' ? 'your own inbox' : out.to}.` }
+    closeMail()
+  } catch (error) {
+    mail.value.error = error.message
+  } finally {
+    mail.value.busy = false
+  }
+}
+
 // ----------------------------------------------------------------- actions --
 
 const confirmingRating = ref(null)
@@ -338,7 +430,7 @@ async function remove(row) {
 </script>
 
 <template>
-  <div class="page">
+  <div v-if="currentUser" class="page">
     <header class="hero">
       <div class="shell hero__inner">
         <div>
@@ -401,7 +493,9 @@ async function remove(row) {
           role="tab"
           :aria-selected="tab === item.id"
           :aria-controls="`panel-${item.id}`"
+          :tabindex="tab === item.id ? 0 : -1"
           @click="tab = item.id"
+          @keydown="onTabKey"
         >
           {{ item.label }}
         </button>
@@ -527,15 +621,24 @@ async function remove(row) {
                   Cancel
                 </button>
               </template>
-              <button
-                v-else
-                class="inline-btn"
-                type="button"
-                :aria-label="`Delete ${row.title}`"
-                @click="confirming = row.id"
-              >
-                Delete
-              </button>
+              <template v-else>
+                <button
+                  class="inline-btn inline-btn--plain"
+                  type="button"
+                  :aria-label="`Email ${row.title} as a PDF`"
+                  @click="openMail(row)"
+                >
+                  Email PDF
+                </button>
+                <button
+                  class="inline-btn"
+                  type="button"
+                  :aria-label="`Delete ${row.title}`"
+                  @click="confirming = row.id"
+                >
+                  Delete
+                </button>
+              </template>
             </span>
           </template>
 
@@ -672,15 +775,15 @@ async function remove(row) {
         <DataTable
           :columns="emailColumns"
           :rows="emailRows"
-          caption="Topic alert emails"
-          empty-message="No alert emails yet. They go out when a resource is added on a topic someone follows."
+          caption="Emails sent by the app"
+          empty-message="No emails yet. Topic alerts go out when a resource is added on a topic someone follows, and PDFs when someone asks for one."
         >
           <template #actions="{ rows }">
             <ExportButtons
               :rows="rows"
               :columns="emailColumns"
               name="climate-classroom-emails"
-              title="Climate Classroom alert emails"
+              title="Climate Classroom emails"
               subtitle="Exported from the admin dashboard"
             />
           </template>
@@ -712,6 +815,51 @@ async function remove(row) {
         </DataTable>
       </div>
     </div>
+
+    <dialog ref="mailDialog" class="mail" aria-labelledby="mail-title" @close="onMailClosed">
+      <form v-if="mail.row" method="dialog" novalidate @submit.prevent="sendMail">
+        <h2 id="mail-title" class="mail__title">Email as a PDF</h2>
+        <p class="mail__what">
+          <strong>{{ mail.row.title }}</strong> will be sent as a one page PDF attachment, with a link to view it online.
+        </p>
+
+        <div class="mail__field">
+          <label for="mail-pick">Send to</label>
+          <select id="mail-pick" v-model="mail.pick" :aria-invalid="mailTried && !mail.pick" :aria-describedby="mailTried && mailProblem ? 'mail-problem' : undefined">
+            <option value="" disabled>Choose a person</option>
+            <option v-for="o in mailOptions" :key="o.id" :value="o.id">{{ o.label }}</option>
+            <option value="other">Someone else (type an email)</option>
+          </select>
+        </div>
+
+        <div v-if="mail.pick === 'other'" class="mail__row">
+          <div class="mail__field">
+            <label for="mail-email">Email address</label>
+            <input id="mail-email" v-model="mail.email" type="email" autocomplete="off" :aria-invalid="mailTried && Boolean(mailProblem)" :aria-describedby="mailTried && mailProblem ? 'mail-problem' : undefined" />
+          </div>
+          <div class="mail__field">
+            <label for="mail-name">Their name <span class="mail__opt">(optional)</span></label>
+            <input id="mail-name" v-model="mail.name" type="text" maxlength="80" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="mail__field">
+          <label for="mail-note">
+            Note <span class="mail__opt">(optional)</span>
+            <span class="mail__count mono">{{ mail.note.length }} / {{ NOTE_MAX }}</span>
+          </label>
+          <textarea id="mail-note" v-model="mail.note" rows="3" :maxlength="NOTE_MAX"></textarea>
+        </div>
+
+        <p v-if="mailTried && mailProblem" id="mail-problem" class="mail__error" role="alert">{{ mailProblem }}</p>
+        <p v-if="mail.error" class="mail__error" role="alert">{{ mail.error }}</p>
+
+        <div class="mail__actions">
+          <button class="btn" type="submit" :disabled="mail.busy">{{ mail.busy ? 'Sending...' : 'Send PDF' }}</button>
+          <button class="btn btn--quiet" type="button" @click="closeMail">Cancel</button>
+        </div>
+      </form>
+    </dialog>
   </div>
 </template>
 
@@ -933,7 +1081,7 @@ async function remove(row) {
   padding: 0.18rem 0.5rem;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--chip) 40%, transparent);
-  color: var(--chip);
+  color: color-mix(in srgb, var(--chip) 70%, #000); /* WCAG 1.4.3 */
   background: color-mix(in srgb, var(--chip) 8%, white);
   white-space: nowrap;
 }
@@ -961,6 +1109,79 @@ async function remove(row) {
 }
 
 .inline-btn:hover { background: var(--warn-bg); }
+
+.mail {
+  width: min(34rem, calc(100vw - 2rem));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1.5rem;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.mail::backdrop {
+  background: rgba(20, 35, 43, 0.45);
+}
+
+.mail__title {
+  margin: 0 0 0.5rem;
+  font-size: 1.2rem;
+}
+
+.mail__what {
+  margin: 0 0 1.1rem;
+  color: var(--ink-soft);
+}
+
+.mail__field {
+  margin-bottom: 0.9rem;
+}
+
+.mail__field label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.3rem;
+}
+
+.mail__field select,
+.mail__field input,
+.mail__field textarea {
+  width: 100%;
+}
+
+.mail__row {
+  display: grid;
+  gap: 0 0.8rem;
+}
+
+@media (min-width: 576px) {
+  .mail__row { grid-template-columns: 3fr 2fr; }
+}
+
+.mail__opt {
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.mail__count {
+  float: right;
+  font-size: 0.7rem;
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.mail__error {
+  color: var(--ember);
+  font-weight: 600;
+  margin: 0 0 0.8rem;
+}
+
+.mail__actions {
+  display: flex;
+  gap: 0.6rem;
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
 .row-actions { display: inline-flex; gap: 0.35rem; flex-wrap: wrap; }
 .row-actions .inline-btn { margin-top: 0; }
 .inline-btn--plain { color: var(--ink-soft); border-color: var(--line-strong); }

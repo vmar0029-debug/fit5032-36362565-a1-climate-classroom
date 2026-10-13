@@ -1,8 +1,9 @@
 import PDFDocument from 'pdfkit'
 
 /**
- * A one page "activity sheet" PDF for a resource, attached to alert emails
- * (BR D.2: email with an attachment). Built in memory, never written to disk.
+ * A one page "activity sheet" PDF for a resource, attached by the
+ * emailResourcePdf function (BR D.2: email with an attachment). Built in
+ * memory, never written to disk.
  */
 export function resourceSheetPdf(resource, { appLink = '' } = {}) {
   return new Promise((resolve, reject) => {
@@ -43,6 +44,17 @@ export function resourceSheetPdf(resource, { appLink = '' } = {}) {
     pdf.fillColor(ink).font('Helvetica-Bold').fontSize(12).text('About this activity')
     pdf.moveDown(0.4)
     pdf.fillColor(soft).font('Helvetica').fontSize(11).text(String(resource.summary || ''), { lineGap: 3 })
+
+    const questions = Array.isArray(resource.questions) ? resource.questions.filter(Boolean) : []
+    if (questions.length) {
+      pdf.moveDown(1.2)
+      pdf.fillColor(ink).font('Helvetica-Bold').fontSize(12).text('Discussion questions')
+      pdf.moveDown(0.4)
+      questions.forEach((q, i) => {
+        pdf.fillColor(soft).font('Helvetica').fontSize(11).text(`${i + 1}. ${q}`, { lineGap: 3 })
+        pdf.moveDown(0.3)
+      })
+    }
 
     if (appLink) {
       pdf.moveDown(1.5)

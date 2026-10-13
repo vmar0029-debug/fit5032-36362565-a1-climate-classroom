@@ -12,13 +12,31 @@ import { TRAVEL_MODES, formatDistance } from '@/services/geo'
 
 const { currentUser, role, can, setTopics } = useAuth()
 const { contributionsBy, findById, resources } = useLibrary()
-const { ratingsBy, aggregate } = useRatings()
+const { ratingsBy, aggregate, removeRating } = useRatings()
+
+/* People manage their own ratings here: edit opens the resource page with the
+   form filled in, delete asks for a second click. */
+const confirmRating = ref('')
+const ratingError = ref('')
+async function deleteRating(item) {
+  if (confirmRating.value !== item.id) {
+    confirmRating.value = item.id
+    return
+  }
+  confirmRating.value = ''
+  ratingError.value = ''
+  try {
+    await removeRating(item.id)
+  } catch (err) {
+    ratingError.value = `Could not delete: ${err.message}`
+  }
+}
 const { mySaves, toggleSave, state: saveState } = useSaves()
 
 /* ------------------------------------------------------- email alerts -- */
 
 const allTopics = computed(() => [...new Set(resources.value.map((r) => r.topic))].sort())
-const alertTopics = computed(() => currentUser.value.topics || [])
+const alertTopics = computed(() => currentUser.value?.topics || [])
 const alertStatus = ref('') // '', 'saving', 'saved', or an error message
 
 async function toggleAlert(topic) {
@@ -70,7 +88,7 @@ async function removeTrip(trip) {
   }
 }
 
-const mine = computed(() => contributionsBy(currentUser.value.id))
+const mine = computed(() => contributionsBy(currentUser.value?.id))
 
 /* Saved resources. A save can outlive its resource if a coordinator removed
    it before the clean up reached this list, so those are skipped. */
@@ -118,14 +136,14 @@ const recommendNote = computed(() =>
 )
 
 const myRatings = computed(() =>
-  ratingsBy(currentUser.value.id)
+  ratingsBy(currentUser.value?.id)
     .map((r) => ({ ...r, resource: findById(r.resourceId) }))
     .filter((r) => r.resource)
 )
 </script>
 
 <template>
-  <div class="page shell">
+  <div v-if="currentUser" class="page shell">
     <header class="greeting">
       <span
         class="avatar avatar--large"
@@ -291,12 +309,31 @@ const myRatings = computed(() =>
 
     <section v-if="can('resource.rate')" class="block">
       <h2>What you have rated</h2>
+      <p v-if="ratingError" class="trip-error" role="alert">{{ ratingError }}</p>
       <ul v-if="myRatings.length" class="list">
-        <li v-for="item in myRatings" :key="item.id" class="row">
-          <RouterLink :to="`/resource/${item.resourceId}`" class="row__title">
-            {{ item.resource.title }}
-          </RouterLink>
-          <StarRating :model-value="item.score" readonly size="small" />
+        <li v-for="item in myRatings" :key="item.id" class="row rated">
+          <span class="row__main">
+            <RouterLink :to="`/resource/${item.resourceId}`" class="row__title">
+              {{ item.resource.title }}
+            </RouterLink>
+            <span v-if="item.comment" class="rated__comment">"{{ item.comment }}"</span>
+          </span>
+          <span class="rated__side">
+            <StarRating :model-value="item.score" readonly size="small" />
+            <RouterLink
+              :to="{ path: `/resource/${item.resourceId}`, query: { edit: '1' } }"
+              class="btn btn--quiet row__btn"
+              :aria-label="`Edit your rating of ${item.resource.title}`"
+            >Edit</RouterLink>
+            <button
+              type="button"
+              class="btn btn--quiet row__btn trip__delete"
+              :aria-label="confirmRating === item.id ? `Confirm deleting your rating of ${item.resource.title}` : `Delete your rating of ${item.resource.title}`"
+              @click="deleteRating(item)"
+            >
+              {{ confirmRating === item.id ? 'Confirm delete' : 'Delete' }}
+            </button>
+          </span>
         </li>
       </ul>
       <p v-else class="empty">Nothing yet.</p>
@@ -360,6 +397,9 @@ const myRatings = computed(() =>
 .alert-chip--on { border-color: var(--sky); background: color-mix(in srgb, var(--sky) 9%, white); color: var(--sky); font-weight: 700; }
 .alert-chip:focus-within { outline: 2px solid var(--sky); outline-offset: 2px; }
 .alerts__status { margin: 0.7rem 0 0; font-size: 0.66rem; color: var(--ink-faint); text-transform: none; letter-spacing: 0.02em; }
+.rated__comment { font-size: 0.88rem; font-style: italic; color: var(--ink-soft); }
+.rated__side { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.row__btn { text-decoration: none; }
 .rec-grid { display: grid; gap: 1rem; grid-template-columns: 1fr; }
 .admin-link { text-decoration: none; }
 @media (min-width: 768px) { .rec-grid { grid-template-columns: repeat(3, 1fr); } }
@@ -383,7 +423,8 @@ const myRatings = computed(() =>
   border-left: 3px solid var(--sky);
   border-radius: var(--radius);
 }
-.trip--past { border-left-color: var(--line-strong); opacity: 0.75; }
+.trip--past { border-left-color: var(--line-strong); background: var(--paper); }
+/* Past trips are marked by colour and a label, not by fading, so their text keeps full contrast (WCAG 1.4.3). */
 .trip__main { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; flex: 1 1 18rem; }
 .trip__date { font-size: 0.62rem; color: var(--sky); }
 .trip--past .trip__date { color: var(--ink-faint); }

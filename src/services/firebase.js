@@ -41,7 +41,9 @@ if (missing.length > 0) {
 export const app = initializeApp(firebaseConfig)
 export const auth = getAuth(app)
 export const db = getFirestore(app)
-export const functions = getFunctions(app)
+// Same region as the functions themselves (functions/index.js). Without it
+// the SDK calls us-central1 and every call fails with not-found.
+export const functions = getFunctions(app, 'australia-southeast1')
 
 /**
  * Point at the local emulator suite during development.

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
+import { suggestLesson } from '@/services/cloud'
 
 const props = defineProps({
   saving: { type: Boolean, default: false }
@@ -53,6 +54,58 @@ const errors = computed(() => {
 
 const isValid = computed(() => Object.keys(errors.value).length === 0)
 
+// ------------------------------------------------- Gemini lesson helper --
+// Gemini drafts a summary and three discussion questions from the title,
+// topic, year and time. Nothing is used until the educator chooses to, and
+// they can edit the summary afterwards (BR F.1).
+
+const helper = reactive({ busy: false, error: '', suggestion: null, used: false })
+const questions = ref([]) // [{ text, keep }]
+
+/** The helper needs these four, so it can say exactly what is missing. */
+const helperMissing = computed(() =>
+  ['title', 'topic', 'level', 'minutes'].filter((field) => errors.value[field])
+)
+const FIELD_NAMES = { title: 'a title', topic: 'a topic', level: 'a year level', minutes: 'the minutes' }
+
+async function askHelper() {
+  helper.error = ''
+  if (helperMissing.value.length) {
+    helperMissing.value.forEach((field) => { touched[field] = true })
+    const names = helperMissing.value.map((f) => FIELD_NAMES[f])
+    helper.error = `Add ${names.join(', ').replace(/, ([^,]*)$/, ' and $1')} first, then try again.`
+    return
+  }
+  helper.busy = true
+  helper.suggestion = null
+  helper.used = false
+  try {
+    const result = await suggestLesson({
+      title: form.title.trim(),
+      topic: form.topic,
+      level: Number(form.level),
+      minutes: Number(form.minutes)
+    })
+    helper.suggestion = result
+    questions.value = (result.questions || []).map((text) => ({ text, keep: true }))
+  } catch (error) {
+    helper.error = error.message
+  } finally {
+    helper.busy = false
+  }
+}
+
+function useSuggestion() {
+  form.summary = helper.suggestion.summary
+  touched.summary = true
+  helper.used = true
+}
+
+function clearHelper() {
+  Object.assign(helper, { busy: false, error: '', suggestion: null, used: false })
+  questions.value = []
+}
+
 /** An error is only shown once the field has been left, or the form sent. */
 function errorFor(field) {
   return touched[field] || submitted.value ? errors.value[field] : ''
@@ -69,6 +122,7 @@ function submit() {
     topic: form.topic,
     level: Number(form.level),
     minutes: Number(form.minutes),
+    questions: questions.value.filter((q) => q.keep).map((q) => q.text),
     contributor: 'You'
   })
 
@@ -80,6 +134,7 @@ function reset() {
   Object.assign(form, { title: '', summary: '', topic: '', level: '', minutes: '' })
   for (const key of Object.keys(touched)) delete touched[key]
   submitted.value = false
+  clearHelper()
 }
 </script>
 
@@ -107,23 +162,6 @@ function reset() {
           @blur="touched.title = true"
         />
         <p v-if="errorFor('title')" id="f-title-error" class="error mono">{{ errorFor('title') }}</p>
-      </div>
-
-      <div class="field">
-        <label for="f-summary">
-          What learners do
-          <span class="counter mono">{{ form.summary.length }} characters</span>
-        </label>
-        <textarea
-          id="f-summary"
-          v-model="form.summary"
-          :aria-invalid="Boolean(errorFor('summary'))"
-          :aria-describedby="errorFor('summary') ? 'f-summary-error' : undefined"
-          @blur="touched.summary = true"
-        ></textarea>
-        <p v-if="errorFor('summary')" id="f-summary-error" class="error mono">
-          {{ errorFor('summary') }}
-        </p>
       </div>
 
       <div class="row">
@@ -167,6 +205,63 @@ function reset() {
             @blur="touched.minutes = true"
           />
           <p v-if="errorFor('minutes')" class="error mono">{{ errorFor('minutes') }}</p>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="f-summary">
+          What learners do
+          <span class="counter mono">{{ form.summary.length }} characters</span>
+        </label>
+        <textarea
+          id="f-summary"
+          v-model="form.summary"
+          :aria-invalid="Boolean(errorFor('summary'))"
+          :aria-describedby="errorFor('summary') ? 'f-summary-error' : undefined"
+          @blur="touched.summary = true"
+        ></textarea>
+        <p v-if="errorFor('summary')" id="f-summary-error" class="error mono">
+          {{ errorFor('summary') }}
+        </p>
+
+        <div class="helper">
+          <div class="helper__bar">
+            <button
+              class="btn btn--quiet helper__btn"
+              type="button"
+              :disabled="helper.busy"
+              aria-describedby="helper-hint"
+              @click="askHelper"
+            >
+              <span aria-hidden="true">✦</span>
+              {{ helper.busy ? 'Asking Gemini...' : helper.suggestion ? 'Try another suggestion' : 'Draft with Gemini' }}
+            </button>
+            <span id="helper-hint" class="helper__hint">
+              Gemini can draft a summary and three discussion questions from the details above, for you to check.
+            </span>
+          </div>
+
+          <div aria-live="polite">
+            <p v-if="helper.error" class="error mono helper__error">{{ helper.error }}</p>
+
+            <div v-if="helper.suggestion" class="helper__card">
+              <p class="helper__label mono">Suggested summary</p>
+              <p class="helper__summary">{{ helper.suggestion.summary }}</p>
+              <button v-if="!helper.used" class="btn helper__use" type="button" @click="useSuggestion">
+                Use this summary
+              </button>
+              <p v-else class="helper__done mono" role="status">Added above. You can still edit it.</p>
+
+              <fieldset v-if="questions.length" class="helper__questions">
+                <legend class="helper__label mono">Discussion questions to include</legend>
+                <label v-for="(q, i) in questions" :key="i" class="helper__q">
+                  <input v-model="q.keep" type="checkbox" />
+                  <span>{{ q.text }}</span>
+                </label>
+              </fieldset>
+              <p class="helper__note">Gemini can make mistakes. Read it through before you share.</p>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -231,6 +326,83 @@ function reset() {
   gap: 0.6rem;
   border-top: 1px solid var(--line);
   padding-top: 1.15rem;
+}
+
+.helper {
+  margin-top: 0.75rem;
+}
+
+.helper__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
+}
+
+.helper__btn {
+  border: 1px solid var(--line);
+}
+
+.helper__hint {
+  flex: 1 1 16rem;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.helper__error {
+  margin-top: 0.6rem;
+}
+
+.helper__card {
+  margin-top: 0.8rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--sky);
+  border-radius: var(--radius);
+  background: var(--paper);
+  padding: 0.9rem 1rem;
+}
+
+.helper__label {
+  margin: 0 0 0.35rem;
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.helper__summary {
+  margin: 0 0 0.75rem;
+}
+
+.helper__done {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--moss);
+}
+
+.helper__questions {
+  border: 0;
+  padding: 0;
+  margin: 1rem 0 0;
+}
+
+.helper__q {
+  display: flex;
+  gap: 0.55rem;
+  align-items: flex-start;
+  margin: 0.35rem 0;
+  font-weight: 400;
+}
+
+.helper__q input {
+  margin-top: 0.3rem;
+  width: auto;
+}
+
+.helper__note {
+  margin: 0.8rem 0 0;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
 }
 
 @media (min-width: 576px) {

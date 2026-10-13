@@ -87,6 +87,14 @@ const routes = [
     meta: { title: 'Create an account', guestOnly: true }
   },
   {
+    // Documentation and a live console for the public REST API. Public on
+    // purpose, like the API itself.
+    path: '/developers',
+    name: 'developers',
+    component: () => import('@/views/DevelopersView.vue'),
+    meta: { title: 'Open data API' }
+  },
+  {
     path: '/denied',
     name: 'denied',
     component: () => import('@/views/DeniedView.vue'),

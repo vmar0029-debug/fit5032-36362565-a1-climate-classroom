@@ -76,7 +76,11 @@ function ratingsBy(userId) {
   return state.items.filter((r) => r.userId === userId)
 }
 
-async function rate({ resourceId, userId, userName, score, comment }) {
+/**
+ * Posts a rating, or updates the person's existing one. Editing keeps the
+ * original date and adds editedAt, so readers can see it was changed.
+ */
+async function rate({ resourceId, userId, userName, score, comment, existing = null }) {
   const clamped = Math.min(5, Math.max(1, Math.round(Number(score))))
   const id = `${userId}_${resourceId}`
 
@@ -86,7 +90,8 @@ async function rate({ resourceId, userId, userName, score, comment }) {
     userName: sanitiseText(userName, 60),
     score: clamped,
     comment: sanitiseText(comment, 300),
-    createdAt: serverTimestamp()
+    createdAt: existing?.createdAt || serverTimestamp(),
+    ...(existing ? { editedAt: serverTimestamp() } : {})
   }
 
   await setDoc(doc(db, COLLECTIONS.ratings, id), entry)

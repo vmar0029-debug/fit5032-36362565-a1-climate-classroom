@@ -130,6 +130,13 @@ async function addResource(record, author) {
     contributorId: author?.id || null,
     createdAt: serverTimestamp()
   }
+  // Discussion questions are optional (the Gemini helper suggests them, the
+  // educator keeps, edits or removes them). At most three, short, cleaned.
+  const questions = (Array.isArray(record.questions) ? record.questions : [])
+    .map((q) => sanitiseText(q, 140))
+    .filter((q) => q.length >= 8)
+    .slice(0, 3)
+  if (questions.length) payload.questions = questions
 
   const written = await addDoc(collection(db, COLLECTIONS.resources), payload)
   return { id: written.id, ...payload }

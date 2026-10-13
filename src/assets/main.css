@@ -4,7 +4,7 @@
 :root {
   --ink: #14232b;
   --ink-soft: #3d5560;
-  --ink-faint: #6c8189;
+  --ink-faint: #56696f; /* 5.2:1 on paper, 5.8:1 on white (WCAG 1.4.3) */
   --paper: #f1f3ef;
   --card: #ffffff;
   --line: #d3dbd6;
@@ -128,6 +128,12 @@ textarea:focus {
 :focus-visible {
   outline: 2px solid var(--sky);
   outline-offset: 2px;
+}
+
+/* Headings get focus from code after a page change, not from the user, so
+   they do not need a ring. Every interactive element keeps its ring. */
+h1[tabindex="-1"]:focus {
+  outline: none;
 }
 
 .btn {

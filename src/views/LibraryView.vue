@@ -105,6 +105,8 @@ function dismissRemoved() {
     </div>
 
     <template v-else>
+      <!-- Cards use h3, so the list needs an h2 above it (WCAG 1.3.1). -->
+      <h2 class="visually-hidden">Resources</h2>
       <div v-if="visible.length" class="grid">
         <ResourceCard v-for="item in visible" :key="item.id" :resource="item" :preview="isPreview" />
       </div>
@@ -225,13 +227,14 @@ function dismissRemoved() {
 
 .chip:hover {
   border-color: var(--chip);
-  color: var(--chip);
+  color: color-mix(in srgb, var(--chip) 70%, #000);
 }
 
 .chip--on {
-  border-color: var(--chip);
-  color: var(--card);
-  background: var(--chip);
+  /* Darkened so white text passes 4.5:1 for every topic colour (WCAG 1.4.3). */
+  border-color: color-mix(in srgb, var(--chip) 70%, #000);
+  color: #fff;
+  background: color-mix(in srgb, var(--chip) 70%, #000);
 }
 
 .filters {
