@@ -73,11 +73,19 @@ const state = reactive({
   /** The matching Firestore profile document, which carries the role. */
   profile: null,
   users: [],
+  /**
+   * True when someone is signed in but has no profile yet. This happens the
+   * first time a person uses Google, which skips our registration form, so
+   * they are asked to pick a role before going anywhere else.
+   */
+  needsRole: false,
   ready: false,
   error: ''
 })
 
 let readyPromise = null
+/** The Firebase user behind state.account, kept for chooseRole(). */
+let signedInUser = null
 let unsubscribeUsers = null
 
 /**
@@ -94,16 +102,12 @@ function init() {
   readyPromise = new Promise((resolve) => {
     onAuthStateChanged(auth, async (user) => {
       if (user) {
-        state.account = {
-          id: user.uid,
-          email: user.email,
-          name: user.displayName || user.email.split('@')[0]
-        }
-        state.profile = await loadOrCreateProfile(user)
-        watchUsersIfPermitted()
+        await syncProfile(user)
       } else {
+        signedInUser = null
         state.account = null
         state.profile = null
+        state.needsRole = false
         stopWatchingUsers()
       }
 
@@ -118,24 +122,59 @@ function init() {
 /**
  * Auth holds the credentials; Firestore holds everything else about a person.
  *
- * A profile is created on first sight rather than only at registration, so an
- * account made through Google (which never touches our registration form)
- * still ends up with a role.
+ * Loads the signed in person's profile. If there is none (a first Google
+ * sign in never touches our registration form), nothing is created here:
+ * needsRole is set instead and the router sends them to the choose role page,
+ * so a Google user picks learner or educator just like someone registering.
+ *
+ * Called from the auth listener and straight after a Google sign in, so the
+ * page they land on already knows whether a role is needed.
  */
-async function loadOrCreateProfile(user) {
-  const ref = doc(db, COLLECTIONS.users, user.uid)
-  const snapshot = await getDoc(ref)
+async function syncProfile(user) {
+  signedInUser = user
+  state.account = {
+    id: user.uid,
+    email: user.email,
+    name: user.displayName || user.email.split('@')[0]
+  }
+  const snapshot = await getDoc(doc(db, COLLECTIONS.users, user.uid))
 
-  if (snapshot.exists()) return { id: snapshot.id, ...snapshot.data() }
+  if (snapshot.exists()) {
+    state.profile = { id: snapshot.id, ...snapshot.data() }
+    state.needsRole = false
+    watchUsersIfPermitted()
+    return
+  }
+
+  // register() may have saved the profile while this read was in flight.
+  if (state.profile?.id === user.uid) return
+
+  state.profile = null
+  state.needsRole = true
+}
+
+/** First Google sign in: save the profile with the role the person picked. */
+async function chooseRole(requestedRole) {
+  const user = signedInUser
+  if (!user || !state.needsRole) return { ok: false, message: 'Sign in first.' }
+  if (!SELF_SERVICE_ROLES.includes(requestedRole)) {
+    return { ok: false, message: 'Choose one of the listed roles.' }
+  }
 
   const profile = {
     name: sanitiseText(user.displayName || user.email.split('@')[0], 60),
     email: user.email.toLowerCase(),
-    role: DEFAULT_ROLE,
+    role: requestedRole,
     createdAt: serverTimestamp()
   }
-  await setDoc(ref, profile)
-  return { id: user.uid, ...profile }
+  try {
+    await setDoc(doc(db, COLLECTIONS.users, user.uid), profile)
+  } catch {
+    return { ok: false, message: 'Could not save your role. Check your connection and try again.' }
+  }
+  state.profile = { id: user.uid, ...profile }
+  state.needsRole = false
+  return { ok: true }
 }
 
 const currentUser = computed(() => {
@@ -151,7 +190,10 @@ const currentUser = computed(() => {
 
 const isAuthenticated = computed(() => currentUser.value !== null)
 
-const role = computed(() => (currentUser.value ? ROLES[currentUser.value.role] : null))
+// No permissions at all until a first time Google user has picked a role.
+const role = computed(() =>
+  currentUser.value && !state.needsRole ? ROLES[currentUser.value.role] : null
+)
 
 function can(permission) {
   return Boolean(role.value?.can.includes(permission))
@@ -235,6 +277,7 @@ async function register({ name, email, password, role: requestedRole }) {
     })
 
     state.profile = { id: credential.user.uid, name: cleanName, role: requestedRole }
+    state.needsRole = false
     return { ok: true }
   } catch (error) {
     return { ok: false, ...describe(error) }
@@ -254,8 +297,9 @@ async function login({ email, password }) {
 /** Google sign in, the second external provider (BR D.1). */
 async function loginWithGoogle() {
   try {
-    await signInWithPopup(auth, new GoogleAuthProvider())
-    return { ok: true }
+    const credential = await signInWithPopup(auth, new GoogleAuthProvider())
+    await syncProfile(credential.user)
+    return { ok: true, needsRole: state.needsRole }
   } catch (error) {
     return { ok: false, ...describe(error) }
   }
@@ -308,6 +352,7 @@ export function useAuth() {
     register,
     login,
     loginWithGoogle,
+    chooseRole,
     resetPassword,
     logout,
     setRole,

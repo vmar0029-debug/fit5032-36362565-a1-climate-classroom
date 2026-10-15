@@ -63,7 +63,7 @@ async function signOut() {
             >{{ initials(currentUser.name) }}</span>
             <span class="chip-user__text">
               <span class="chip-user__name">{{ currentUser.name }}</span>
-              <span class="chip-user__role mono">{{ role.label }}</span>
+              <span class="chip-user__role mono">{{ role?.label || 'New account' }}</span>
             </span>
           </RouterLink>
           <button class="btn btn--quiet nav__btn" type="button" @click="signOut">Sign out</button>

@@ -87,6 +87,14 @@ const routes = [
     meta: { title: 'Create an account', guestOnly: true }
   },
   {
+    // First Google sign in: the person picks learner or educator here before
+    // using the app. The guard below keeps them here until they do.
+    path: '/choose-role',
+    name: 'choose-role',
+    component: () => import('@/views/ChooseRoleView.vue'),
+    meta: { title: 'Choose your role', requiresAuth: true }
+  },
+  {
     // Documentation and a live console for the public REST API. Public on
     // purpose, like the API itself.
     path: '/developers',
@@ -122,8 +130,17 @@ const router = createRouter({
  * would open the page.
  */
 router.beforeEach(async (to) => {
-  const { init, isAuthenticated, can } = useAuth()
+  const { init, isAuthenticated, can, state } = useAuth()
   await init()
+
+  // A first time Google user has no role yet, so they choose one before
+  // anything else. Public pages like the API docs stay open.
+  if (state.needsRole && isAuthenticated.value) {
+    if (to.name === 'choose-role' || to.name === 'developers') return true
+    const redirect = to.query.redirect || (to.meta.requiresAuth ? to.fullPath : undefined)
+    return { name: 'choose-role', query: redirect ? { redirect } : {} }
+  }
+  if (to.name === 'choose-role') return { name: 'dashboard' }
 
   // Guests arriving at the home page see the welcome page first.
   if (to.name === 'library' && !isAuthenticated.value) {

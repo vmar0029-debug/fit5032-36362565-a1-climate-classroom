@@ -35,7 +35,7 @@ Venkata Anirudh Kumar Maringanti, 36362565.
 
 | BR | How it is met | Main files |
 | --- | --- | --- |
-| D.1 External authentication | Firebase Auth with email and password, Google sign in, password reset. Profile and role kept in the Firestore `users` collection | `src/composables/useAuth.js`, `src/views/LoginView.vue`, `src/views/RegisterView.vue` |
+| D.1 External authentication | Firebase Auth with email and password, Google sign in, password reset. Profile and role kept in the Firestore `users` collection. A first time Google user picks learner or educator on a one time choose role page | `src/composables/useAuth.js`, `src/views/LoginView.vue`, `src/views/RegisterView.vue`, `src/views/ChooseRoleView.vue` |
 | D.2 Email with attachment | The `emailResourcePdf` Cloud Function builds a one page PDF with pdfkit and sends it through SendGrid as an attachment. Anyone signed in can send it to themselves; coordinators can send it to any address from Admin | `functions/index.js`, `functions/lib/pdf.js`, `functions/lib/resourceMail.js` |
 | D.3 Interactive tables | One reusable `DataTable` drives five Admin tables: sort, global search, search per column, 10 rows per page | `src/components/DataTable.vue`, `src/views/AdminView.vue` |
 | D.4 Deployment | Firebase Hosting, with `/api` routed to a Cloud Function | `firebase.json` |
