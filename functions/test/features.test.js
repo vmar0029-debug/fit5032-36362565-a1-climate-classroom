@@ -4,7 +4,7 @@ import { buildResourceMail, cleanEmail, cleanNote, pdfFileName, resolveRecipient
 import { resourceSheetPdf } from '../lib/pdf.js'
 import { nextQuota, today } from '../lib/quota.js'
 import { distanceKm, handleApi, ratingSummaries } from '../lib/api.js'
-import { buildPrompt, isModelProblem, parseSuggestion, pickModel, resetModelCache, suggestLesson, validateInput } from '../lib/gemini.js'
+import { buildPrompt, isBusy, isModelProblem, parseSuggestion, pickModel, resetModelCache, suggestLesson, validateInput } from '../lib/gemini.js'
 
 const resource = {
   id: 'r1',
@@ -296,4 +296,62 @@ test('a bad key is not retried', async () => {
   const fakeFetch = async () => { n++; return { ok: false, status: 400, json: async () => ({ error: { message: 'API key not valid. Please pass a valid API key.' } }) } }
   await assert.rejects(suggestLesson({ title: 'Counting what we throw away', topic: 'Waste', level: 5, minutes: 45 }, { apiKey: 'bad', model: 'm', fetchImpl: fakeFetch }), /API key not valid/)
   assert.equal(n, 1)
+})
+
+const busyBody = { error: { message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.' } }
+const input5 = { title: 'Counting what we throw away', topic: 'Waste', level: 5, minutes: 45 }
+
+test('busy errors are recognised', () => {
+  assert.ok(isBusy({ status: 503, message: 'x' }))
+  assert.ok(isBusy({ status: 429, message: 'x' }))
+  assert.ok(isBusy({ message: busyBody.error.message }))
+  assert.ok(!isBusy({ status: 400, message: 'API key not valid.' }))
+})
+
+test('high demand: one short wait, then the same model succeeds', async () => {
+  resetModelCache()
+  let n = 0
+  const fakeFetch = async (url) => {
+    n++
+    if (n === 1) return { ok: false, status: 503, json: async () => busyBody }
+    return { ok: true, status: 200, json: async () => okBody }
+  }
+  const out = await suggestLesson(input5, { apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: fakeFetch, waitMs: 1 })
+  assert.equal(out.model, 'gemini-3.8-flash')
+  assert.equal(n, 2)
+  resetModelCache()
+})
+
+test('high demand twice: switches to another flash model', async () => {
+  resetModelCache()
+  const calls = []
+  const fakeFetch = async (url) => {
+    calls.push(url)
+    if (url.endsWith('/models?pageSize=200')) {
+      return { ok: true, status: 200, json: async () => ({ models: [
+        { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] }
+      ] }) }
+    }
+    if (url.includes('gemini-3.8-flash')) return { ok: false, status: 503, json: async () => busyBody }
+    return { ok: true, status: 200, json: async () => okBody }
+  }
+  const out = await suggestLesson(input5, { apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: fakeFetch, waitMs: 1 })
+  assert.equal(out.model, 'gemini-3.5-flash')
+  resetModelCache()
+})
+
+test('when every model is busy, the error is marked busy', async () => {
+  resetModelCache()
+  const fakeFetch = async (url) => {
+    if (url.endsWith('/models?pageSize=200')) {
+      return { ok: true, status: 200, json: async () => ({ models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }] }) }
+    }
+    return { ok: false, status: 503, json: async () => busyBody }
+  }
+  await assert.rejects(
+    suggestLesson(input5, { apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: fakeFetch, waitMs: 1 }),
+    (e) => e.busy === true && /high demand/.test(e.message)
+  )
+  resetModelCache()
 })

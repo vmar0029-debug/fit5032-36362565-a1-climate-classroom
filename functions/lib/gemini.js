@@ -109,6 +109,17 @@ export function isModelProblem(err) {
   return err?.status === 404 || /not (found|available|supported)|no longer available|is not supported for generateContent/i.test(err?.message || '')
 }
 
+/**
+ * True when Google is overloaded or rate limiting ("This model is currently
+ * experiencing high demand", 503 UNAVAILABLE, 429 RESOURCE_EXHAUSTED). These
+ * pass on their own, so they are worth a short wait and a retry, or another
+ * model.
+ */
+export function isBusy(err) {
+  return err?.status === 503 || err?.status === 429 ||
+    /high demand|overloaded|try again later|UNAVAILABLE|RESOURCE_EXHAUSTED|rate limit|quota/i.test(err?.message || '')
+}
+
 /** True when the request shape was refused, for example structured output on a model without it. */
 export function isSchemaProblem(err) {
   return err?.status === 400 && /schema|response_?mime|responseMimeType|generation_?config/i.test(err?.message || '')
@@ -119,13 +130,14 @@ export function isSchemaProblem(err) {
  * stable before preview, newest version first. Image, audio, live and
  * embedding variants are skipped because they do not return plain text.
  */
-export function pickModel(models, avoid = '') {
+export function pickModel(models, avoid = []) {
+  const skip = new Set([].concat(avoid))
   const version = (name) => Number((name.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0)
   return models
     .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
     .map((m) => String(m.name || '').replace(/^models\//, ''))
     .filter((name) => /^gemini-.*flash/.test(name) && !/image|tts|audio|live|embed|vision|thinking-exp/.test(name))
-    .filter((name) => name !== avoid)
+    .filter((name) => !skip.has(name))
     .sort((a, b) => {
       const pa = /preview|exp/.test(a) ? 1 : 0
       const pb = /preview|exp/.test(b) ? 1 : 0
@@ -172,26 +184,50 @@ let workingModel = ''
  * best flash model and tries once more. If a model refuses structured
  * output, it retries with plain JSON mode. Returns { summary, questions, model }.
  */
-export async function suggestLesson(input, { apiKey, model, fetchImpl = fetch, timeoutMs = 20000 }) {
+export async function suggestLesson(input, { apiKey, model, fetchImpl = fetch, timeoutMs = 12000, waitMs = 1200 }) {
   let current = workingModel || model
   let structured = true
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let waitedOnBusy = false
+  const tried = new Set()
+  let models = null
+  const otherModel = async () => {
+    tried.add(current)
+    models = models || (await listModels({ apiKey, fetchImpl }))
+    return pickModel(models, [...tried])
+  }
+
+  for (let attempt = 0; attempt < 5; attempt++) {
     try {
       const out = await callModel(input, { apiKey, model: current, fetchImpl, timeoutMs, structured })
       workingModel = current
       return { ...out, model: current }
     } catch (err) {
-      if (attempt < 2 && isSchemaProblem(err) && structured) {
+      const last = attempt === 4
+      if (!last && isSchemaProblem(err) && structured) {
         structured = false
         continue
       }
-      if (attempt < 2 && isModelProblem(err)) {
-        const next = pickModel(await listModels({ apiKey, fetchImpl }), current)
+      if (!last && isBusy(err)) {
+        // First, one short wait on the same model; after that, another model.
+        if (!waitedOnBusy) {
+          waitedOnBusy = true
+          await new Promise((resolve) => setTimeout(resolve, waitMs))
+          continue
+        }
+        const next = await otherModel().catch(() => '')
         if (next) {
           current = next
           continue
         }
       }
+      if (!last && isModelProblem(err)) {
+        const next = await otherModel().catch(() => '')
+        if (next) {
+          current = next
+          continue
+        }
+      }
+      if (isBusy(err)) err.busy = true
       throw err
     }
   }

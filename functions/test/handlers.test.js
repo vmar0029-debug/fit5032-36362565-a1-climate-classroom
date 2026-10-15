@@ -162,6 +162,19 @@ test('Gemini helper: an upstream failure is friendly for educators, detailed for
   }
 })
 
+test('Gemini helper: high demand gives a clear "busy" message', async () => {
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    if (url.endsWith('/models?pageSize=200')) return { ok: true, status: 200, json: async () => ({ models: [] }) }
+    return { ok: false, status: 503, json: async () => ({ error: { message: 'This model is currently experiencing high demand.' } }) }
+  }
+  try {
+    await assert.rejects(fns.suggestLesson.run(asUser('edu1', goodInput)), (e) => e.code === 'unavailable' && /very busy/.test(e.message) && !/high demand/.test(e.message))
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
 // ---------------------------------------------------------------------- api --
 
 function fakeRes() {

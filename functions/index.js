@@ -282,7 +282,7 @@ export const emailResourcePdf = onCall(
 const GEMINI_DAILY_LIMIT = 20
 
 export const suggestLesson = onCall(
-  { secrets: [GEMINI_API_KEY], timeoutSeconds: 30 },
+  { secrets: [GEMINI_API_KEY], timeoutSeconds: 60 },
   async (request) => {
     const caller = await callerProfile(request)
     // The same people who can share a resource, which is where this is used.
@@ -308,6 +308,10 @@ export const suggestLesson = onCall(
       // Coordinators run the site, so they see the real reason to fix it.
       // Everyone else gets a plain message.
       const reason = caller.role === 'coordinator' ? ` (${String(err.message).slice(0, 200)})` : ''
+      if (err.busy) {
+        // Google's servers are overloaded. It passes, so say so plainly.
+        throw new HttpsError('unavailable', `Gemini is very busy right now. Please try again in a minute, or write the summary yourself.${reason}`)
+      }
       throw new HttpsError('unavailable', `The lesson helper is not available right now. You can still write the summary yourself.${reason}`)
     }
   }
