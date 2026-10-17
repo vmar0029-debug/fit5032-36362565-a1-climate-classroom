@@ -29,7 +29,7 @@ Venkata Anirudh Kumar Maringanti, 36362565.
 | Guest | Welcome page, newest titles, Open data API page |
 | Community learner | Browse, rate (and edit or delete own rating), save for later, plan visits, follow topics for email alerts, email a resource PDF to themselves |
 | Educator | Everything a learner does except topic alerts, plus share resources and Draft with Gemini. Cannot rate their own resource |
-| Program coordinator | Admin dashboard, delete resources and ratings, change roles, see all trips, email a resource PDF to anyone, email log. Does not rate |
+| Program coordinator | Admin dashboard, delete resources and ratings, change roles, delete accounts, see all trips, email a resource PDF to anyone, email log. Does not rate |
 
 ## Business requirements
 
@@ -39,7 +39,7 @@ Venkata Anirudh Kumar Maringanti, 36362565.
 | D.2 Email with attachment | The `emailResourcePdf` Cloud Function builds a one page PDF with pdfkit and sends it through SendGrid as an attachment. Anyone signed in can send it to themselves; coordinators can send it to any address from Admin | `functions/index.js`, `functions/lib/pdf.js`, `functions/lib/resourceMail.js` |
 | D.3 Interactive tables | One reusable `DataTable` drives five Admin tables: sort, global search, search per column, 10 rows per page | `src/components/DataTable.vue`, `src/views/AdminView.vue` |
 | D.4 Deployment | Firebase Hosting, with `/api` routed to a Cloud Function | `firebase.json` |
-| E.1 Cloud Functions | Five functions: `syncPublicTitle`, `notifySubscribers`, `emailResourcePdf`, `suggestLesson`, `api` | `functions/` |
+| E.1 Cloud Functions | Six functions: `syncPublicTitle`, `notifySubscribers`, `emailResourcePdf`, `suggestLesson`, `deleteAccount`, `api` | `functions/` |
 | E.2 Geo location | Excursions page: venue finder (your location or address search, distance sorting, radius and type filters) and directions (walking, cycling, driving with steps). Routes can be saved as trips | `src/views/VenuesView.vue`, `src/components/VenueMap.vue`, `src/services/geo.js` |
 | E.3 Accessibility | WCAG 2.1 AA. axe-core scan of every page and role finds 0 problems. Skip link, keyboard Admin tabs, focus management, labelled forms, contrast at least 4.5:1, reduced motion | `src/assets/main.css`, `src/App.vue` |
 | E.4 Export | CSV (with formula injection defence) and PDF on every Admin table | `src/services/exporting.js`, `src/components/ExportButtons.vue` |
@@ -62,7 +62,7 @@ src/
   components/              nav, table, chart, export buttons, form, map, search, cards
   views/                   one file per page
 functions/
-  index.js                 the five Cloud Functions
+  index.js                 the six Cloud Functions
   lib/                     pure helpers: alerts, PDF, PDF email, quotas, API, Gemini
   test/                    unit and handler tests
 firestore.rules            server side permissions
