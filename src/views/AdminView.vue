@@ -12,7 +12,7 @@ import { useAuth, ROLES } from '@/composables/useAuth'
 import { avatarTone, formatDate, initials, topicColour } from '@/services/display'
 import { useTrips } from '@/composables/useTrips'
 import { TRAVEL_MODES } from '@/services/geo'
-import { emailResourcePdf } from '@/services/cloud'
+import { deleteAccount, emailResourcePdf } from '@/services/cloud'
 
 const { resources, state: libraryState, removeResource } = useLibrary()
 const { all: ratings, aggregate, summary, removeRating } = useRatings()
@@ -47,6 +47,16 @@ function onTabKey(event) {
   event.preventDefault()
   tab.value = ids[next]
   document.getElementById(`tab-${ids[next]}`)?.focus()
+}
+
+/**
+ * Clicking a tab also puts keyboard focus on it. Safari does not focus a
+ * button when it is clicked, so without this the arrow keys would do nothing
+ * after choosing a tab with the mouse.
+ */
+function selectTab(id) {
+  tab.value = id
+  document.getElementById(`tab-${id}`)?.focus()
 }
 const notice = ref(null)
 const confirming = ref(null)
@@ -323,6 +333,12 @@ const accountColumns = [
   { key: 'createdAt', label: 'Joined', type: 'date', width: '16%', format: (v) => formatDate(v) }
 ]
 
+// Same idea for accounts: the Delete button is on screen only.
+const accountTableColumns = [
+  ...accountColumns,
+  { key: 'actions', label: 'Actions', sortable: false, searchable: false, width: '12%' }
+]
+
 // ----------------------------------------------- email a PDF (BR D.2) --
 // A coordinator can send any resource, as a PDF attachment, to an account
 // holder or to any other address (for example a school that has no account).
@@ -414,6 +430,22 @@ async function changeRole(row, event) {
   if (!ok) event.target.value = row.roleId
 }
 
+/* Coordinators can delete an account (sign in and profile) through a Cloud Function. */
+const confirmingUser = ref(null)
+const deletingUser = ref(null)
+async function removeAccount(row) {
+  if (!can('users.manage') || row.id === currentUser.value.id) return
+  deletingUser.value = row.id
+  try {
+    await deleteAccount(row.id)
+    notice.value = { tone: 'ok', text: `Deleted the account for ${row.name}.` }
+  } catch (error) {
+    notice.value = { tone: 'bad', text: error.message || 'That account could not be deleted.' }
+  }
+  deletingUser.value = null
+  confirmingUser.value = null
+}
+
 async function remove(row) {
   if (!can('resource.manage')) return
   try {
@@ -494,7 +526,7 @@ async function remove(row) {
           :aria-selected="tab === item.id"
           :aria-controls="`panel-${item.id}`"
           :tabindex="tab === item.id ? 0 : -1"
-          @click="tab = item.id"
+          @click="selectTab(item.id)"
           @keydown="onTabKey"
         >
           {{ item.label }}
@@ -721,7 +753,7 @@ async function remove(row) {
         aria-labelledby="tab-accounts"
       >
         <DataTable
-          :columns="accountColumns"
+          :columns="accountTableColumns"
           :rows="accountRows"
           caption="All accounts"
           empty-message="No accounts match those filters."
@@ -761,6 +793,34 @@ async function remove(row) {
                 {{ option.label }}
               </option>
             </select>
+          </template>
+
+          <template #cell-actions="{ row }">
+            <span v-if="row.id !== currentUser.id" class="row-actions">
+              <template v-if="confirmingUser === row.id">
+                <button
+                  class="inline-btn inline-btn--go"
+                  type="button"
+                  :disabled="deletingUser === row.id"
+                  :aria-label="`Confirm delete of the account for ${row.name}`"
+                  @click="removeAccount(row)"
+                >
+                  {{ deletingUser === row.id ? 'Deleting...' : 'Confirm' }}
+                </button>
+                <button class="inline-btn inline-btn--plain" type="button" @click="confirmingUser = null">
+                  Cancel
+                </button>
+              </template>
+              <button
+                v-else
+                class="inline-btn"
+                type="button"
+                :aria-label="`Delete the account for ${row.name}`"
+                @click="confirmingUser = row.id"
+              >
+                Delete
+              </button>
+            </span>
           </template>
         </DataTable>
       </div>

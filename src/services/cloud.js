@@ -31,3 +31,6 @@ export const emailResourcePdf = (resourceId, options = {}) =>
 
 /** F.1: Gemini drafts a summary and discussion questions. */
 export const suggestLesson = (details) => callFunction('suggestLesson', details)
+
+/** Coordinator only: removes an account's sign in and profile. */
+export const deleteAccount = (userId) => callFunction('deleteAccount', { userId })

@@ -36,6 +36,7 @@ import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https'
 import { defineSecret, defineString } from 'firebase-functions/params'
 import { logger } from 'firebase-functions'
 import { initializeApp } from 'firebase-admin/app'
+import { getAuth } from 'firebase-admin/auth'
 import { FieldValue, getFirestore } from 'firebase-admin/firestore'
 import sgMail from '@sendgrid/mail'
 import { appLinks, buildAlert, pickRecipients } from './lib/alerts.js'
@@ -316,6 +317,37 @@ export const suggestLesson = onCall(
     }
   }
 )
+
+// ------------------------------------------- coordinator deletes an account --
+
+/**
+ * Deletes a user's sign in (Firebase Auth) and their profile (Firestore).
+ * Only a coordinator can do this, and never to their own account. The Auth
+ * account can only be removed with the Admin SDK, which is why this runs on
+ * the server rather than in the browser.
+ */
+export const deleteAccount = onCall(async (request) => {
+  const caller = await callerProfile(request)
+  if (caller.role !== 'coordinator') {
+    throw new HttpsError('permission-denied', 'Only coordinators can delete accounts.')
+  }
+  const userId = String(request.data?.userId || '')
+  if (!userId) throw new HttpsError('invalid-argument', 'Choose an account to delete.')
+  if (userId === caller.id) throw new HttpsError('failed-precondition', 'You cannot delete your own account.')
+
+  try {
+    await getAuth().deleteUser(userId)
+  } catch (err) {
+    // A profile with no sign in left (for example seeded data) can still be removed.
+    if (err?.code !== 'auth/user-not-found') {
+      logger.error(`Account delete failed: ${err.message}`)
+      throw new HttpsError('internal', 'That account could not be deleted.')
+    }
+  }
+  await getFirestore().collection('users').doc(userId).delete()
+  logger.info('Account deleted', { by: caller.id, userId })
+  return { ok: true }
+})
 
 // ----------------------------------------------------- F.1: public REST API --
 

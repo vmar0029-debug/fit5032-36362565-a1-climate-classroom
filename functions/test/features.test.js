@@ -4,7 +4,7 @@ import { buildResourceMail, cleanEmail, cleanNote, pdfFileName, resolveRecipient
 import { resourceSheetPdf } from '../lib/pdf.js'
 import { nextQuota, today } from '../lib/quota.js'
 import { distanceKm, handleApi, ratingSummaries } from '../lib/api.js'
-import { buildPrompt, isBusy, isModelProblem, parseSuggestion, pickModel, resetModelCache, suggestLesson, validateInput } from '../lib/gemini.js'
+import { buildPrompt, isBusy, isModelProblem, modelFamily, parseSuggestion, pickModel, resetModelCache, suggestLesson, validateInput } from '../lib/gemini.js'
 
 const resource = {
   id: 'r1',
@@ -352,6 +352,96 @@ test('when every model is busy, the error is marked busy', async () => {
   await assert.rejects(
     suggestLesson(input5, { apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: fakeFetch, waitMs: 1 }),
     (e) => e.busy === true && /high demand/.test(e.message)
+  )
+  resetModelCache()
+})
+
+// ------------------------------------------------- wider Gemini fallback --
+const gen = (name) => ({ name: `models/${name}`, supportedGenerationMethods: ['generateContent'] })
+const family = [gen('gemini-3.8-flash'), gen('gemini-3.5-flash'), gen('gemini-3.8-flash-lite'), gen('gemini-3.8-pro'), gen('gemini-3.8-flash-image')]
+
+test('pickModel orders Flash, then Flash-Lite, then Pro, and skips busy groups first', () => {
+  assert.equal(modelFamily('gemini-3.8-flash-lite'), 'flash-lite')
+  assert.equal(modelFamily('gemini-3.8-flash'), 'flash')
+  assert.equal(modelFamily('gemini-3.8-pro'), 'pro')
+  assert.equal(pickModel(family), 'gemini-3.8-flash')
+  assert.equal(pickModel(family, ['gemini-3.8-flash']), 'gemini-3.5-flash')
+  // Flash is busy: go to Flash-Lite rather than another Flash version
+  assert.equal(pickModel(family, ['gemini-3.8-flash'], { busyFamilies: ['flash'] }), 'gemini-3.8-flash-lite')
+  // Flash and Flash-Lite busy: go to Pro
+  assert.equal(pickModel(family, ['gemini-3.8-flash', 'gemini-3.8-flash-lite'], { busyFamilies: ['flash', 'flash-lite'] }), 'gemini-3.8-pro')
+  // every group busy: still returns something untried rather than nothing
+  assert.equal(pickModel(family, ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-3.8-pro'], { busyFamilies: ['flash', 'flash-lite', 'pro'] }), 'gemini-3.5-flash')
+  assert.ok(!pickModel(family, [], { busyFamilies: ['flash', 'flash-lite', 'pro'] }).includes('image'))
+})
+
+test('all Flash busy: falls back to Flash-Lite, then Pro, and remembers it', async () => {
+  resetModelCache()
+  const used = []
+  const fakeFetch = async (url) => {
+    if (url.endsWith('/models?pageSize=200')) return { ok: true, status: 200, json: async () => ({ models: family }) }
+    const m = url.match(/models\/([^:]+):/)[1]
+    used.push(m)
+    if (m !== 'gemini-3.8-pro') return { ok: false, status: 503, json: async () => busyBody }
+    return { ok: true, status: 200, json: async () => okBody }
+  }
+  const out = await suggestLesson(input5, { apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: fakeFetch, waitMs: 1 })
+  assert.equal(out.model, 'gemini-3.8-pro')
+  assert.deepEqual(used, ['gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-3.8-pro'])
+  // next request starts on the model that worked
+  used.length = 0
+  await suggestLesson(input5, { apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: fakeFetch, waitMs: 1 })
+  assert.deepEqual(used, ['gemini-3.8-pro'])
+  resetModelCache()
+})
+
+test('the fallback stops within its time budget and reports busy', async () => {
+  resetModelCache()
+  let calls = 0
+  const fakeFetch = async (url) => {
+    if (url.endsWith('/models?pageSize=200')) return { ok: true, status: 200, json: async () => ({ models: family }) }
+    calls++
+    await new Promise((r) => setTimeout(r, 30))
+    return { ok: false, status: 503, json: async () => busyBody }
+  }
+  const started = Date.now()
+  await assert.rejects(
+    suggestLesson(input5, { apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: fakeFetch, waitMs: 1, budgetMs: 100 }),
+    (e) => e.busy === true
+  )
+  assert.ok(Date.now() - started < 1000)
+  assert.ok(calls <= 8)
+  resetModelCache()
+})
+
+test('an empty or broken answer moves on to another model', async () => {
+  resetModelCache()
+  const used = []
+  const empty = { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'thinking...', thought: true }] } }] }
+  const fakeFetch = async (url) => {
+    if (url.endsWith('/models?pageSize=200')) return { ok: true, status: 200, json: async () => ({ models: family }) }
+    const m = url.match(/models\/([^:]+):/)[1]
+    used.push(m)
+    if (m === 'gemini-3.8-flash') return { ok: false, status: 503, json: async () => busyBody }
+    if (m === 'gemini-3.8-flash-lite') return { ok: true, status: 200, json: async () => empty }
+    return { ok: true, status: 200, json: async () => okBody }
+  }
+  const out = await suggestLesson(input5, { apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: fakeFetch, waitMs: 1 })
+  assert.equal(out.model, 'gemini-3.8-pro')
+  assert.deepEqual(used, ['gemini-3.8-flash', 'gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-3.8-pro'])
+  resetModelCache()
+})
+
+test('if Google was busy along the way, the final error is still marked busy', async () => {
+  resetModelCache()
+  const fakeFetch = async (url) => {
+    if (url.endsWith('/models?pageSize=200')) return { ok: true, status: 200, json: async () => ({ models: [gen('gemini-3.8-flash'), gen('gemini-3.8-pro')] }) }
+    if (url.includes('gemini-3.8-flash')) return { ok: false, status: 503, json: async () => busyBody }
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'not json' }] } }] }) }
+  }
+  await assert.rejects(
+    suggestLesson(input5, { apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: fakeFetch, waitMs: 1 }),
+    (e) => e.busy === true
   )
   resetModelCache()
 })

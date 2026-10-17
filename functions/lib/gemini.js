@@ -76,21 +76,27 @@ export function parseSuggestion(body) {
   const candidate = body?.candidates?.[0]
   if (!candidate) {
     const blocked = body?.promptFeedback?.blockReason
-    throw new Error(blocked ? `Gemini declined this request (${blocked}).` : 'Gemini returned no answer.')
+    throw Object.assign(new Error(blocked ? `Gemini declined this request (${blocked}).` : 'Gemini returned no answer.'), { status: 502 })
   }
-  const raw = (candidate.content?.parts || []).map((p) => p.text || '').join('').trim()
+  // Thinking models can spend the whole token allowance thinking and return
+  // no text. Parts marked as thoughts are not part of the answer.
+  const raw = (candidate.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('').trim()
+  if (!raw) {
+    const why = candidate.finishReason ? ` (${candidate.finishReason})` : ''
+    throw Object.assign(new Error(`Gemini returned an empty answer${why}.`), { status: 502 })
+  }
   let data
   try {
     data = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, ''))
   } catch {
-    throw new Error('Gemini returned something that was not JSON.')
+    throw Object.assign(new Error('Gemini returned something that was not JSON.'), { status: 502 })
   }
   const summary = clean(data.summary, SUMMARY_MAX)
   const questions = (Array.isArray(data.questions) ? data.questions : [])
     .map((q) => clean(q, QUESTION_MAX))
     .filter((q) => q.length >= 8)
     .slice(0, 3)
-  if (summary.length < 30) throw new Error('Gemini returned a summary that was too short.')
+  if (summary.length < 30) throw Object.assign(new Error('Gemini returned a summary that was too short.'), { status: 502 })
   return { summary, questions }
 }
 
@@ -125,23 +131,42 @@ export function isSchemaProblem(err) {
   return err?.status === 400 && /schema|response_?mime|responseMimeType|generation_?config/i.test(err?.message || '')
 }
 
+/** Which group a model belongs to. Each group has its own capacity at Google. */
+export function modelFamily(name) {
+  if (/flash-lite/.test(name)) return 'flash-lite'
+  if (/flash/.test(name)) return 'flash'
+  if (/pro/.test(name)) return 'pro'
+  return ''
+}
+
+const FAMILY_ORDER = { flash: 0, 'flash-lite': 1, pro: 2 }
+
 /**
- * Picks the best "flash" model this key can call with generateContent:
- * stable before preview, newest version first. Image, audio, live and
+ * Picks the next text model this key can call with generateContent.
+ *
+ * Flash comes first (fast and cheap), then Flash-Lite, then Pro. Within a
+ * group: stable before preview, newest version first. Image, audio, live and
  * embedding variants are skipped because they do not return plain text.
+ *
+ * busyFamilies lists the groups that just said "high demand". Those groups go
+ * to the back of the queue, so a busy Flash falls back to Flash-Lite or Pro
+ * instead of another Flash model that is likely just as busy.
  */
-export function pickModel(models, avoid = []) {
+export function pickModel(models, avoid = [], { busyFamilies = [] } = {}) {
   const skip = new Set([].concat(avoid))
+  const busy = new Set(busyFamilies)
   const version = (name) => Number((name.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0)
+  const rank = (name) => FAMILY_ORDER[modelFamily(name)] + (busy.has(modelFamily(name)) ? 10 : 0)
   return models
     .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
     .map((m) => String(m.name || '').replace(/^models\//, ''))
-    .filter((name) => /^gemini-.*flash/.test(name) && !/image|tts|audio|live|embed|vision|thinking-exp/.test(name))
+    .filter((name) => /^gemini-/.test(name) && modelFamily(name))
+    .filter((name) => !/image|tts|audio|live|embed|vision|thinking-exp|computer-use/.test(name))
     .filter((name) => !skip.has(name))
     .sort((a, b) => {
       const pa = /preview|exp/.test(a) ? 1 : 0
       const pb = /preview|exp/.test(b) ? 1 : 0
-      return pa - pb || version(b) - version(a) || a.length - b.length
+      return rank(a) - rank(b) || pa - pb || version(b) - version(a) || a.length - b.length
     })[0] || ''
 }
 
@@ -149,7 +174,7 @@ async function callModel(input, { apiKey, model, fetchImpl, timeoutMs, structure
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const generationConfig = { temperature: 0.6, maxOutputTokens: 800, responseMimeType: 'application/json' }
+    const generationConfig = { temperature: 0.6, maxOutputTokens: 2048, responseMimeType: 'application/json' }
     if (structured) generationConfig.responseSchema = RESPONSE_SCHEMA
     const res = await fetchImpl(`${API}/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
@@ -179,37 +204,53 @@ async function listModels({ apiKey, fetchImpl }) {
 let workingModel = ''
 
 /**
- * Asks Gemini for a suggestion. If the configured model has been retired or
- * is not open to this key, it lists the models the key can use, picks the
- * best flash model and tries once more. If a model refuses structured
- * output, it retries with plain JSON mode. Returns { summary, questions, model }.
+ * Asks Gemini for a suggestion, with a fallback chain so a busy or retired
+ * model does not stop the feature:
+ *
+ *   - busy (503 / 429): one short wait on the same model, then the next model,
+ *     moving across groups (Flash, then Flash-Lite, then Pro) because a busy
+ *     group is usually busy for all its versions
+ *   - retired or not open to this key: the next model the key can use
+ *   - structured output refused: the same model in plain JSON mode
+ *
+ * It stops after MAX_ATTEMPTS calls or when the time budget runs out, so the
+ * Cloud Function always answers before its own 60 second timeout.
+ * Returns { summary, questions, model }.
  */
-export async function suggestLesson(input, { apiKey, model, fetchImpl = fetch, timeoutMs = 12000, waitMs = 1200 }) {
+const MAX_ATTEMPTS = 8
+
+export async function suggestLesson(input, { apiKey, model, fetchImpl = fetch, timeoutMs = 20000, waitMs = 1200, budgetMs = 45000 }) {
+  const deadline = Date.now() + budgetMs
   let current = workingModel || model
   let structured = true
   let waitedOnBusy = false
   const tried = new Set()
+  const busyFamilies = new Set()
+  let sawBusy = false
   let models = null
   const otherModel = async () => {
     tried.add(current)
     models = models || (await listModels({ apiKey, fetchImpl }))
-    return pickModel(models, [...tried])
+    return pickModel(models, [...tried], { busyFamilies: [...busyFamilies] })
   }
 
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const left = deadline - Date.now()
     try {
-      const out = await callModel(input, { apiKey, model: current, fetchImpl, timeoutMs, structured })
+      const out = await callModel(input, { apiKey, model: current, fetchImpl, timeoutMs: Math.max(1000, Math.min(timeoutMs, left)), structured })
       workingModel = current
       return { ...out, model: current }
     } catch (err) {
-      const last = attempt === 4
+      const last = attempt === MAX_ATTEMPTS - 1 || deadline - Date.now() < 2000
       if (!last && isSchemaProblem(err) && structured) {
         structured = false
         continue
       }
-      if (!last && isBusy(err)) {
+      if (isBusy(err) || err.status === 504) sawBusy = true
+      if (!last && (isBusy(err) || err.status === 504)) {
+        busyFamilies.add(modelFamily(current))
         // First, one short wait on the same model; after that, another model.
-        if (!waitedOnBusy) {
+        if (!waitedOnBusy && isBusy(err)) {
           waitedOnBusy = true
           await new Promise((resolve) => setTimeout(resolve, waitMs))
           continue
@@ -217,21 +258,25 @@ export async function suggestLesson(input, { apiKey, model, fetchImpl = fetch, t
         const next = await otherModel().catch(() => '')
         if (next) {
           current = next
+          structured = true
           continue
         }
       }
-      if (!last && isModelProblem(err)) {
+      if (!last && (isModelProblem(err) || err.status === 502 || err.status === 500)) {
         const next = await otherModel().catch(() => '')
         if (next) {
           current = next
+          structured = true
           continue
         }
       }
-      if (isBusy(err)) err.busy = true
+      // If Google was overloaded anywhere along the way, say "busy", because
+      // trying again in a minute is the right advice.
+      if (sawBusy || isBusy(err)) err.busy = true
       throw err
     }
   }
-  throw new GeminiError('Gemini could not be reached.', 503)
+  throw Object.assign(new GeminiError('Gemini could not be reached.', 503), { busy: true })
 }
 
 /** For tests: forget the remembered model. */
